@@ -51,36 +51,35 @@ class Requirement:
 
     # Convenience accessors for common fields (may be absent → None / [])
     @property
-    def type(self) -> str | None:
-        return self.raw_meta.get("type")
+    def is_requirement(self) -> bool:
+        val = self.raw_meta.get("Requirement")
+        if val is None:
+            return True  # default: treat all blocks with a valid ID as requirements
+        return bool(val)
 
     @property
-    def status(self) -> str | None:
-        return self.raw_meta.get("status")
+    def requirement_state(self) -> str | None:
+        return self.raw_meta.get("RequirementState")
 
     @property
-    def links(self) -> list[str]:
-        return self.raw_meta.get("links") or []
+    def uplinks(self) -> list[str]:
+        return self.raw_meta.get("uplinks") or []
 
     @property
-    def implements(self) -> list[str]:
-        return self.raw_meta.get("implements") or []
-
-    @property
-    def tags(self) -> list[str]:
-        return self.raw_meta.get("tags") or []
+    def downlinks(self) -> list[str]:
+        return self.raw_meta.get("downlinks") or []
 
     def to_dict(self) -> dict:
+        _reserved = {"id", "Requirement", "RequirementState", "uplinks", "downlinks", "title"}
         return {
             "id": self.id,
             "file": self.file,
             "line": self.line,
             "title": self.title,
-            "type": self.type,
-            "status": self.status,
-            "links": self.links,
-            "implements": self.implements,
-            "tags": self.tags,
+            "Requirement": self.is_requirement,
+            "RequirementState": self.requirement_state,
+            "uplinks": self.uplinks,
+            "downlinks": self.downlinks,
             "body": self.body,
             "assets": [
                 {
@@ -91,9 +90,7 @@ class Requirement:
                 for a in self.assets
             ],
             "custom_fields": {
-                k: v
-                for k, v in self.raw_meta.items()
-                if k not in {"id", "type", "status", "links", "implements", "tags", "title"}
+                k: v for k, v in self.raw_meta.items() if k not in _reserved
             },
         }
 

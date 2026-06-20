@@ -1,33 +1,21 @@
 # MDR project configuration
-# See docs for full schema reference.
 
 id_pattern: "[A-Z][A-Z0-9]+-\\d+"
 annotation_marker: "@mdr"
 
-# Directories to scan for .md files (relative to this file)
 req_dirs:
   - docs/requirements
 
-types:
-  HLR:
-    required: [status, priority]
-    allowed_status: [DRAFT, REVIEW, APPROVED, DEPRECATED]
-
-  LLR:
-    required: [status, links]
-    allowed_status: [DRAFT, REVIEW, APPROVED, DEPRECATED]
-    must_link_to: [HLR]
+requirement_states:
+  - Draft
+  - ReadyForReview
+  - ReviewComplete
+  - Accepted
 
 relationships:
-  - links
+  - uplinks
+  - downlinks
 
-# Dotted import paths to additional lint plugins (pip-installable packages)
 lint_plugins: []
-
-# Dotted import paths to additional export plugins
 export_plugins: []
-
-# Shell commands run before/after certain operations (like Git hooks)
 hooks: {}
-#  pre-lint: scripts/check_sequential_ids.py
-#  post-export: scripts/notify_slack.sh

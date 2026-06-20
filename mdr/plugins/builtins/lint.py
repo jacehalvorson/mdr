@@ -11,6 +11,12 @@ from ..._types import LintError
 from ...schema import MdrConfig
 from ...graph import index_by_id
 
+
+def _requirements_only(graph: dict) -> list[dict]:
+    """Return only blocks where Requirement is true."""
+    return [r for r in graph["requirements"] if r.get("Requirement", True)]
+
+
 # ---------------------------------------------------------------------------
 # Rule: duplicate IDs
 # ---------------------------------------------------------------------------
@@ -33,47 +39,29 @@ def check_duplicate_ids(graph: dict, config: MdrConfig) -> list[LintError]:
 
 
 # ---------------------------------------------------------------------------
-# Rule: required fields per type
+# Rule: RequirementState present and valid on all Requirement: true blocks
 # ---------------------------------------------------------------------------
 
-def check_required_fields(graph: dict, config: MdrConfig) -> list[LintError]:
+def check_requirement_state(graph: dict, config: MdrConfig) -> list[LintError]:
     errors: list[LintError] = []
-    for req in graph["requirements"]:
-        type_cfg = config.types.get(req.get("type") or "")
-        if not type_cfg:
-            continue
-        for field in type_cfg.required:
-            value = req.get(field) or req.get("custom_fields", {}).get(field)
-            if not value:
-                errors.append(LintError(
-                    rule="missing-required-field",
-                    severity="error",
-                    message=f"'{req['id']}' is missing required field '{field}' (type: {req['type']})",
-                    req_id=req["id"],
-                    file=req["file"],
-                    line=req["line"],
-                ))
-    return errors
-
-
-# ---------------------------------------------------------------------------
-# Rule: allowed status values
-# ---------------------------------------------------------------------------
-
-def check_status_values(graph: dict, config: MdrConfig) -> list[LintError]:
-    errors: list[LintError] = []
-    for req in graph["requirements"]:
-        type_cfg = config.types.get(req.get("type") or "")
-        if not type_cfg or not type_cfg.allowed_status:
-            continue
-        status = req.get("status")
-        if status and status not in type_cfg.allowed_status:
+    for req in _requirements_only(graph):
+        state = req.get("RequirementState")
+        if not state:
             errors.append(LintError(
-                rule="invalid-status",
+                rule="missing-requirement-state",
+                severity="error",
+                message=f"'{req['id']}' is missing RequirementState",
+                req_id=req["id"],
+                file=req["file"],
+                line=req["line"],
+            ))
+        elif config.requirement_states and state not in config.requirement_states:
+            errors.append(LintError(
+                rule="invalid-requirement-state",
                 severity="error",
                 message=(
-                    f"'{req['id']}' has status '{status}' which is not allowed "
-                    f"for type '{req['type']}'. Allowed: {type_cfg.allowed_status}"
+                    f"'{req['id']}' has RequirementState '{state}' which is not allowed. "
+                    f"Allowed: {config.requirement_states}"
                 ),
                 req_id=req["id"],
                 file=req["file"],
@@ -83,19 +71,41 @@ def check_status_values(graph: dict, config: MdrConfig) -> list[LintError]:
 
 
 # ---------------------------------------------------------------------------
-# Rule: broken links (references a non-existent ID)
+# Rule: broken uplinks/downlinks (reference a non-existent ID)
 # ---------------------------------------------------------------------------
 
 def check_broken_links(graph: dict, config: MdrConfig) -> list[LintError]:
     all_ids = {r["id"] for r in graph["requirements"]}
     errors: list[LintError] = []
     for req in graph["requirements"]:
-        for target in req.get("links") or []:
+        for target in req.get("uplinks") or []:
             if target not in all_ids:
                 errors.append(LintError(
-                    rule="broken-link",
+                    rule="broken-uplink",
                     severity="error",
-                    message=f"'{req['id']}' links to '{target}' which does not exist",
+                    message=f"'{req['id']}' uplinks to '{target}' which does not exist",
+                    req_id=req["id"],
+                    file=req["file"],
+                    line=req["line"],
+                ))
+        for target in req.get("downlinks") or []:
+            if "#" in target:
+                # Code reference — check the file exists instead
+                file_part = target.split("#")[0]
+                if not (config.root / file_part).exists():
+                    errors.append(LintError(
+                        rule="broken-downlink",
+                        severity="warning",
+                        message=f"'{req['id']}' downlinks to '{target}' but '{file_part}' does not exist",
+                        req_id=req["id"],
+                        file=req["file"],
+                        line=req["line"],
+                    ))
+            elif target not in all_ids:
+                errors.append(LintError(
+                    rule="broken-downlink",
+                    severity="error",
+                    message=f"'{req['id']}' downlinks to '{target}' which does not exist",
                     req_id=req["id"],
                     file=req["file"],
                     line=req["line"],
@@ -104,42 +114,52 @@ def check_broken_links(graph: dict, config: MdrConfig) -> list[LintError]:
 
 
 # ---------------------------------------------------------------------------
-# Rule: must-link-to type constraint
+# Rule: inconsistent explicit uplinks/downlinks
+# If A explicitly uplinks to B, and B has explicit downlinks that don't
+# include A, that is a contradiction.
 # ---------------------------------------------------------------------------
 
-def check_must_link_to(graph: dict, config: MdrConfig) -> list[LintError]:
+def check_link_consistency(graph: dict, config: MdrConfig) -> list[LintError]:
     by_id = index_by_id(graph)
     errors: list[LintError] = []
+
     for req in graph["requirements"]:
-        type_cfg = config.types.get(req.get("type") or "")
-        if not type_cfg or not type_cfg.must_link_to:
-            continue
-        links = req.get("links") or []
-        if not links:
-            errors.append(LintError(
-                rule="missing-upward-link",
-                severity="error",
-                message=(
-                    f"'{req['id']}' (type: {req['type']}) must link to a "
-                    f"{type_cfg.must_link_to} requirement but has no links"
-                ),
-                req_id=req["id"],
-                file=req["file"],
-                line=req["line"],
-            ))
-            continue
-        allowed_parent_types = set(type_cfg.must_link_to)
-        for target_id in links:
+        req_id = req["id"]
+
+        for target_id in req.get("uplinks") or []:
             target = by_id.get(target_id)
-            if target and target.get("type") not in allowed_parent_types:
+            if not target:
+                continue
+            explicit_downlinks = target.get("downlinks") or []
+            if explicit_downlinks and req_id not in explicit_downlinks:
                 errors.append(LintError(
-                    rule="wrong-link-type",
-                    severity="error",
+                    rule="inconsistent-links",
+                    severity="warning",
                     message=(
-                        f"'{req['id']}' links to '{target_id}' (type: {target.get('type')}), "
-                        f"but must link to one of: {type_cfg.must_link_to}"
+                        f"'{req_id}' uplinks to '{target_id}', but '{target_id}' "
+                        f"has explicit downlinks that do not include '{req_id}'"
                     ),
-                    req_id=req["id"],
+                    req_id=req_id,
+                    file=req["file"],
+                    line=req["line"],
+                ))
+
+        for target_id in req.get("downlinks") or []:
+            if "#" in target_id:
+                continue  # code refs have no reciprocal requirement entry
+            target = by_id.get(target_id)
+            if not target:
+                continue
+            explicit_uplinks = target.get("uplinks") or []
+            if explicit_uplinks and req_id not in explicit_uplinks:
+                errors.append(LintError(
+                    rule="inconsistent-links",
+                    severity="warning",
+                    message=(
+                        f"'{req_id}' downlinks to '{target_id}', but '{target_id}' "
+                        f"has explicit uplinks that do not include '{req_id}'"
+                    ),
+                    req_id=req_id,
                     file=req["file"],
                     line=req["line"],
                 ))
@@ -147,40 +167,14 @@ def check_must_link_to(graph: dict, config: MdrConfig) -> list[LintError]:
 
 
 # ---------------------------------------------------------------------------
-# Rule: orphan requirements (LLR with no upward link, unconfigured fallback)
-# ---------------------------------------------------------------------------
-
-def check_orphans(graph: dict, config: MdrConfig) -> list[LintError]:
-    """
-    Warn on requirements whose type is not recognised in mdr.yaml at all.
-    Known root types (e.g. HLR) intentionally have no upward links and are
-    not warned about here; check_must_link_to covers the downward direction.
-    """
-    if not config.types:
-        return []
-    errors: list[LintError] = []
-    for req in graph["requirements"]:
-        req_type = req.get("type") or ""
-        if req_type not in config.types:
-            errors.append(LintError(
-                rule="unknown-type",
-                severity="warning",
-                message=f"'{req['id']}' has unknown type '{req_type}' (not in mdr.yaml)",
-                req_id=req["id"],
-                file=req["file"],
-                line=req["line"],
-            ))
-    return errors
-
-
-# ---------------------------------------------------------------------------
-# Rule: circular dependencies
+# Rule: circular uplinks
 # ---------------------------------------------------------------------------
 
 def check_circular_links(graph: dict, config: MdrConfig) -> list[LintError]:
-    adj: dict[str, list[str]] = {}
-    for req in graph["requirements"]:
-        adj[req["id"]] = list(req.get("links") or [])
+    adj: dict[str, list[str]] = {
+        req["id"]: list(req.get("uplinks") or [])
+        for req in graph["requirements"]
+    }
 
     errors: list[LintError] = []
     visited: set[str] = set()
@@ -197,10 +191,9 @@ def check_circular_links(graph: dict, config: MdrConfig) -> list[LintError]:
                 errors.append(LintError(
                     rule="circular-link",
                     severity="error",
-                    message=f"Circular link detected: {cycle}",
+                    message=f"Circular uplink detected: {cycle}",
                     req_id=node,
                 ))
-
         rec_stack.discard(node)
 
     for req_id in list(adj):
@@ -211,46 +204,19 @@ def check_circular_links(graph: dict, config: MdrConfig) -> list[LintError]:
 
 
 # ---------------------------------------------------------------------------
-# Rule: implements references that point to non-existent files
-# ---------------------------------------------------------------------------
-
-def check_broken_implements(graph: dict, config: MdrConfig) -> list[LintError]:
-    from pathlib import Path
-    errors: list[LintError] = []
-    for req in graph["requirements"]:
-        for impl in req.get("implements") or []:
-            file_part = impl.split("#")[0]
-            abs_path = config.root / file_part
-            if not abs_path.exists():
-                errors.append(LintError(
-                    rule="broken-implements",
-                    severity="warning",
-                    message=f"'{req['id']}' implements '{impl}' but '{file_part}' does not exist",
-                    req_id=req["id"],
-                    file=req["file"],
-                    line=req["line"],
-                ))
-    return errors
-
-
-# ---------------------------------------------------------------------------
-# Registry — ordered list of all built-in rules
+# Registry
 # ---------------------------------------------------------------------------
 
 RULES = [
     check_duplicate_ids,
-    check_required_fields,
-    check_status_values,
+    check_requirement_state,
     check_broken_links,
-    check_must_link_to,
-    check_orphans,
+    check_link_consistency,
     check_circular_links,
-    check_broken_implements,
 ]
 
 
 def run(graph: dict, config: MdrConfig) -> list[LintError]:
-    """Run all built-in rules and return the combined error list."""
     errors: list[LintError] = []
     for rule_fn in RULES:
         errors.extend(rule_fn(graph, config))

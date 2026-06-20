@@ -7,22 +7,14 @@ import importlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
 
 import yaml
 
 DEFAULT_ID_PATTERN = r"[A-Z][A-Z0-9]+-\d+"
 DEFAULT_ANNOTATION_MARKER = "@mdr"
+DEFAULT_REQUIREMENT_STATES = ["Draft", "ReadyForReview", "ReviewComplete", "Accepted"]
 CONFIG_FILENAME = "mdr.yaml"
-
-
-@dataclass
-class TypeConfig:
-    name: str
-    required: list[str] = field(default_factory=list)
-    allowed_status: list[str] = field(default_factory=list)
-    must_link_to: list[str] = field(default_factory=list)
-    custom_fields: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -30,8 +22,8 @@ class MdrConfig:
     root: Path
     id_pattern: str = DEFAULT_ID_PATTERN
     annotation_marker: str = DEFAULT_ANNOTATION_MARKER
-    types: dict[str, TypeConfig] = field(default_factory=dict)
-    relationships: list[str] = field(default_factory=lambda: ["links"])
+    requirement_states: list[str] = field(default_factory=lambda: list(DEFAULT_REQUIREMENT_STATES))
+    relationships: list[str] = field(default_factory=lambda: ["uplinks", "downlinks"])
     lint_plugins: list[str] = field(default_factory=list)
     export_plugins: list[str] = field(default_factory=list)
     hooks: dict[str, str] = field(default_factory=dict)
@@ -68,22 +60,12 @@ def load_config(start: Path | None = None) -> MdrConfig:
 
     raw: dict = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
 
-    types: dict[str, TypeConfig] = {}
-    for type_name, type_raw in (raw.get("types") or {}).items():
-        types[type_name] = TypeConfig(
-            name=type_name,
-            required=type_raw.get("required", []),
-            allowed_status=type_raw.get("allowed_status", []),
-            must_link_to=type_raw.get("must_link_to", []),
-            custom_fields=type_raw.get("custom_fields", {}),
-        )
-
     return MdrConfig(
         root=root,
         id_pattern=raw.get("id_pattern", DEFAULT_ID_PATTERN),
         annotation_marker=raw.get("annotation_marker", DEFAULT_ANNOTATION_MARKER),
-        types=types,
-        relationships=raw.get("relationships", ["links"]),
+        requirement_states=raw.get("requirement_states", list(DEFAULT_REQUIREMENT_STATES)),
+        relationships=raw.get("relationships", ["uplinks", "downlinks"]),
         lint_plugins=raw.get("lint_plugins", []),
         export_plugins=raw.get("export_plugins", []),
         hooks=raw.get("hooks", {}),

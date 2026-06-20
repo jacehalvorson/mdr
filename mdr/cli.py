@@ -147,24 +147,33 @@ def _print_lint_errors(errors: list[LintError]) -> None:
 
 @cli.command("trace")
 @click.option("--format", "fmt", default="table", type=click.Choice(["table", "json"]))
-@click.option("--filter-type", default=None, help="Only show requirements of this type.")
-@click.option("--filter-status", default=None, help="Only show requirements with this status.")
-@click.option("--filter-tag", default=None, help="Only show requirements with this tag.")
+@click.option("--filter-state", default=None, help="Only show requirements with this RequirementState.")
+@click.option("--requirements-only", "req_only", is_flag=True, default=True,
+              help="Only show blocks where Requirement is true (default: on).")
 @click.pass_context
 def cmd_trace(
     ctx: click.Context,
     fmt: str,
-    filter_type: str | None,
-    filter_status: str | None,
-    filter_tag: str | None,
+    filter_state: str | None,
+    req_only: bool,
 ) -> None:
     """Print a traceability matrix."""
     config = ctx.obj["config"]
     graph = build_graph(config)
-    by_id = index_by_id(graph)
 
     reqs = graph["requirements"]
-    reqs = _apply_filters(reqs, filter_type, filter_status, filter_tag)
+    reqs = _apply_filters(reqs, filter_state, req_only)
+
+    # Build uplink/downlink lookups from edges (includes derived edges)
+    # Downlinks to code refs (containing #) are separated into the code column.
+    all_ids = {r["id"] for r in graph["requirements"]}
+    uplinks_by_req: dict[str, list[str]] = {}
+    downlinks_by_req: dict[str, list[str]] = {}
+    for edge in graph.get("edges", []):
+        if edge["type"] == "uplinks":
+            uplinks_by_req.setdefault(edge["from"], []).append(edge["to"])
+        elif edge["type"] == "downlinks" and edge["to"] in all_ids:
+            downlinks_by_req.setdefault(edge["from"], []).append(edge["to"])
 
     # Build annotation lookup: req_id → list of {file, line}
     ann_by_req: dict[str, list[dict]] = {}
@@ -173,8 +182,10 @@ def cmd_trace(
 
     rows = []
     for req in reqs:
-        parent_ids = req.get("links") or []
+        parent_ids = uplinks_by_req.get(req["id"], [])
         parents = ", ".join(parent_ids) if parent_ids else "—"
+        child_ids = downlinks_by_req.get(req["id"], [])
+        children = ", ".join(child_ids) if child_ids else "—"
         implements = req.get("implements") or []
         impl_str = ", ".join(implements) if implements else ""
         annotations = ann_by_req.get(req["id"], [])
@@ -182,10 +193,10 @@ def cmd_trace(
         code_str = ", ".join(filter(None, [impl_str, ann_str])) or "—"
         rows.append({
             "id": req["id"],
-            "type": req.get("type") or "",
-            "status": req.get("status") or "",
+            "RequirementState": req.get("RequirementState") or "",
             "title": req.get("title") or "",
-            "parents": parents,
+            "uplinks": parents,
+            "downlinks": children,
             "code": code_str,
         })
 
@@ -195,26 +206,27 @@ def cmd_trace(
 
     table = Table(box=box.SIMPLE_HEAD, show_lines=False)
     table.add_column("ID", style="bold cyan", no_wrap=True)
-    table.add_column("Type", style="dim")
-    table.add_column("Status")
+    table.add_column("State")
     table.add_column("Title")
-    table.add_column("Links to")
+    table.add_column("Uplinks")
+    table.add_column("Downlinks")
     table.add_column("Code")
 
-    status_styles = {
-        "APPROVED": "green",
-        "REVIEW": "yellow",
-        "DRAFT": "dim",
-        "DEPRECATED": "red",
+    state_styles = {
+        "Accepted": "green",
+        "ReviewComplete": "blue",
+        "ReadyForReview": "yellow",
+        "Draft": "dim",
     }
     for row in rows:
-        status_style = status_styles.get(row["status"], "")
+        state = row.get("RequirementState") or ""
+        state_style = state_styles.get(state, "")
         table.add_row(
             row["id"],
-            row["type"],
-            f"[{status_style}]{row['status']}[/]" if status_style else row["status"],
+            f"[{state_style}]{state}[/]" if state_style else state,
             row["title"],
-            row["parents"],
+            row["uplinks"],
+            row["downlinks"],
             row["code"],
         )
     out.print(table)
@@ -225,20 +237,18 @@ def cmd_trace(
 # ---------------------------------------------------------------------------
 
 @cli.command("ids")
-@click.option("--filter-type", default=None)
-@click.option("--filter-status", default=None)
-@click.option("--filter-tag", default=None)
+@click.option("--filter-state", default=None)
+@click.option("--all", "include_all", is_flag=True, help="Include non-requirement blocks.")
 @click.pass_context
 def cmd_ids(
     ctx: click.Context,
-    filter_type: str | None,
-    filter_status: str | None,
-    filter_tag: str | None,
+    filter_state: str | None,
+    include_all: bool,
 ) -> None:
     """List all requirement IDs, one per line. Useful for scripting."""
     config = ctx.obj["config"]
     graph = build_graph(config)
-    reqs = _apply_filters(graph["requirements"], filter_type, filter_status, filter_tag)
+    reqs = _apply_filters(graph["requirements"], filter_state, req_only=not include_all)
     for req in reqs:
         click.echo(req["id"])
 
@@ -268,14 +278,11 @@ def cmd_show(ctx: click.Context, req_id: str) -> None:
 
 def _apply_filters(
     reqs: list[dict],
-    filter_type: str | None,
-    filter_status: str | None,
-    filter_tag: str | None,
+    filter_state: str | None = None,
+    req_only: bool = True,
 ) -> list[dict]:
-    if filter_type:
-        reqs = [r for r in reqs if r.get("type") == filter_type]
-    if filter_status:
-        reqs = [r for r in reqs if r.get("status") == filter_status]
-    if filter_tag:
-        reqs = [r for r in reqs if filter_tag in (r.get("tags") or [])]
+    if req_only:
+        reqs = [r for r in reqs if r.get("Requirement", True)]
+    if filter_state:
+        reqs = [r for r in reqs if r.get("RequirementState") == filter_state]
     return reqs

@@ -199,19 +199,27 @@ def load_cached_graph(config: MdrConfig) -> dict | None:
 # ---------------------------------------------------------------------------
 
 def _assemble_graph(req_dicts: list[dict], config: MdrConfig) -> dict:
-    edges: list[dict] = []
+    # Keyed by (from, to, type) to deduplicate derived vs explicit
+    edge_map: dict[tuple, dict] = {}
     code_refs: list[dict] = []
+
+    def _add_edge(frm: str, to: str, kind: str, explicit: bool) -> None:
+        key = (frm, to, kind)
+        if key not in edge_map or explicit:
+            edge_map[key] = {"from": frm, "to": to, "type": kind, "explicit": explicit}
 
     for req in req_dicts:
         req_id = req["id"]
 
-        for target in req.get("links") or []:
-            edges.append({"from": req_id, "to": target, "type": "links"})
+        for target in req.get("uplinks") or []:
+            _add_edge(req_id, target, "uplinks", explicit=True)
+            _add_edge(target, req_id, "downlinks", explicit=False)
 
-        for impl in req.get("implements") or []:
-            edges.append({"from": req_id, "to": impl, "type": "implements"})
-            m = _IMPL_RE.match(impl)
+        for target in req.get("downlinks") or []:
+            m = _IMPL_RE.match(target)
             if m:
+                # Code reference — no reverse requirement edge
+                _add_edge(req_id, target, "downlinks", explicit=True)
                 code_refs.append(
                     {
                         "req_id": req_id,
@@ -219,6 +227,12 @@ def _assemble_graph(req_dicts: list[dict], config: MdrConfig) -> dict:
                         "symbol": m.group("symbol"),
                     }
                 )
+            else:
+                # Requirement reference — derive reverse uplink
+                _add_edge(req_id, target, "downlinks", explicit=True)
+                _add_edge(target, req_id, "uplinks", explicit=False)
+
+    edges = list(edge_map.values())
 
     # Scan source files for @mdr annotations
     annotation_refs = _scan_code_annotations(config)
