@@ -1,0 +1,221 @@
+"""
+Parses .md files into Requirement objects.
+
+Detection rule: a fenced ```yaml block whose contents deserialize to a dict
+containing an 'id' key whose value matches the project's id_pattern.
+
+A single .md file can contain any number of requirements.  Each requirement
+"owns" the Markdown prose between its yaml block and the next requirement
+heading (or end of file).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .schema import MdrConfig
+
+# Matches ```yaml ... ``` fenced blocks (non-greedy, DOTALL)
+_FENCE_RE = re.compile(
+    r"```yaml\n(.*?)```",
+    re.DOTALL,
+)
+
+# Matches Markdown headings  (# through ######)
+_HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
+
+# Matches ![alt](src) image references
+_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
+
+
+@dataclass
+class Asset:
+    alt: str
+    src_original: str
+    src_repo: str  # relative to repo root
+
+
+@dataclass
+class Requirement:
+    id: str
+    file: str          # repo-relative path
+    line: int          # 1-based line where the yaml block opens
+    title: str
+    body: str          # raw Markdown prose after the yaml block
+    raw_meta: dict[str, Any] = field(default_factory=dict)
+    assets: list[Asset] = field(default_factory=list)
+
+    # Convenience accessors for common fields (may be absent → None / [])
+    @property
+    def type(self) -> str | None:
+        return self.raw_meta.get("type")
+
+    @property
+    def status(self) -> str | None:
+        return self.raw_meta.get("status")
+
+    @property
+    def links(self) -> list[str]:
+        return self.raw_meta.get("links") or []
+
+    @property
+    def implements(self) -> list[str]:
+        return self.raw_meta.get("implements") or []
+
+    @property
+    def tags(self) -> list[str]:
+        return self.raw_meta.get("tags") or []
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "file": self.file,
+            "line": self.line,
+            "title": self.title,
+            "type": self.type,
+            "status": self.status,
+            "links": self.links,
+            "implements": self.implements,
+            "tags": self.tags,
+            "body": self.body,
+            "assets": [
+                {
+                    "alt": a.alt,
+                    "src_original": a.src_original,
+                    "src_repo": a.src_repo,
+                }
+                for a in self.assets
+            ],
+            "custom_fields": {
+                k: v
+                for k, v in self.raw_meta.items()
+                if k not in {"id", "type", "status", "links", "implements", "tags", "title"}
+            },
+        }
+
+
+def parse_file(path: Path, config: MdrConfig) -> list[Requirement]:
+    """Return all requirements found in *path*."""
+    text = path.read_text(encoding="utf-8")
+    repo_relative = _repo_relative(path, config.root)
+    return _extract_requirements(text, repo_relative, path.parent, config)
+
+
+def _repo_relative(path: Path, root: Path) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _extract_requirements(
+    text: str,
+    file_repo_path: str,
+    file_dir: Path,
+    config: MdrConfig,
+) -> list[Requirement]:
+    requirements: list[Requirement] = []
+    id_re = config.id_regex
+
+    # Collect all yaml fence matches with their positions
+    candidates: list[tuple[int, int, dict]] = []
+    for match in _FENCE_RE.finditer(text):
+        try:
+            meta = yaml.safe_load(match.group(1))
+        except yaml.YAMLError:
+            continue
+        if not isinstance(meta, dict):
+            continue
+        req_id = meta.get("id", "")
+        if not req_id or not id_re.fullmatch(str(req_id)):
+            continue
+        candidates.append((match.start(), match.end(), meta))
+
+    for i, (block_start, block_end, meta) in enumerate(candidates):
+        req_id = str(meta["id"])
+        line = text[:block_start].count("\n") + 1
+
+        # Title: nearest heading at or before the yaml block
+        title = meta.get("title") or _nearest_heading_before(text, block_start) or req_id
+
+        # Body: text between end of this yaml block and the start of the next
+        next_start = candidates[i + 1][0] if i + 1 < len(candidates) else len(text)
+        # Trim to the preceding heading of the *next* requirement so prose
+        # belonging to the next section is not included.
+        body_raw = text[block_end:next_start].strip()
+        body = _trim_body_to_next_heading(body_raw) if i + 1 < len(candidates) else body_raw
+
+        assets = _resolve_assets(body, file_dir, config.root)
+
+        requirements.append(
+            Requirement(
+                id=req_id,
+                file=file_repo_path,
+                line=line,
+                title=title,
+                body=body,
+                raw_meta=meta,
+                assets=assets,
+            )
+        )
+
+    return requirements
+
+
+def _nearest_heading_before(text: str, pos: int) -> str | None:
+    """Return the text of the last Markdown heading before *pos*."""
+    last: str | None = None
+    for m in _HEADING_RE.finditer(text[:pos]):
+        last = m.group(1).strip()
+    return last
+
+
+def _trim_body_to_next_heading(body: str) -> str:
+    """
+    If the body contains a heading, trim everything from that heading onward
+    — it belongs to the next requirement's section.
+    """
+    m = _HEADING_RE.search(body)
+    if m:
+        return body[: m.start()].strip()
+    return body
+
+
+def _resolve_assets(body: str, file_dir: Path, root: Path) -> list[Asset]:
+    assets: list[Asset] = []
+    for m in _IMAGE_RE.finditer(body):
+        alt, src = m.group(1), m.group(2)
+        if src.startswith(("http://", "https://", "data:")):
+            src_repo = src
+        else:
+            abs_path = (file_dir / src).resolve()
+            try:
+                src_repo = abs_path.relative_to(root.resolve()).as_posix()
+            except ValueError:
+                src_repo = src
+        assets.append(Asset(alt=alt, src_original=src, src_repo=src_repo))
+    return assets
+
+
+def scan_files(config: MdrConfig) -> list[Path]:
+    """Return all .md files under the configured req_dirs."""
+    found: list[Path] = []
+    for rel_dir in config.req_dirs:
+        search_root = config.root / rel_dir
+        if search_root.is_dir():
+            found.extend(sorted(search_root.rglob("*.md")))
+        elif search_root.is_file() and search_root.suffix == ".md":
+            found.append(search_root)
+    # Deduplicate while preserving order
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for p in found:
+        rp = p.resolve()
+        if rp not in seen:
+            seen.add(rp)
+            unique.append(p)
+    return unique

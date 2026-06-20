@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mdr"
+version = "0.1.0"
+description = "MarkDown Requirements — a plain-Markdown requirements management tool"
+requires-python = ">=3.11"
+dependencies = [
+    "click>=8.1",
+    "pyyaml>=6.0",
+    "mistune>=3.0",
+    "jinja2>=3.1",
+    "rich>=13.0",
+    "watchdog>=4.0",
+]
+
+[project.optional-dependencies]
+pdf = ["weasyprint>=61.0"]
+dev = ["pytest>=8.0", "pytest-cov"]
+
+[project.scripts]
+mdr = "mdr.cli:cli"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["mdr*"]
