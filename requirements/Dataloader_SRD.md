@@ -1,12 +1,12 @@
 # Data Loader SRD
 
 - [Data Loader SRD](#data-loader-srd)
-  - [Authenticated Software Loading](#authenticated-software-loading)
-  - [ARINC 665-3 Load File Format Compliance](#arinc-665-3-load-file-format-compliance)
-  - [Block-Level Load Integrity](#block-level-load-integrity)
-  - [Atomic Load Operation](#atomic-load-operation)
+  - [1. Authenticated Software Loading](#1-authenticated-software-loading)
+  - [2. ARINC 665-3 Load File Format Compliance](#2-arinc-665-3-load-file-format-compliance)
+  - [3. Block-Level Load Integrity](#3-block-level-load-integrity)
+  - [4. Atomic Load Operation](#4-atomic-load-operation)
 
-## Authenticated Software Loading
+## 1. Authenticated Software Loading
 
 ```yaml
 id: DATALOADER-SRD-001
@@ -33,7 +33,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## ARINC 665-3 Load File Format Compliance
+## 2. ARINC 665-3 Load File Format Compliance
 
 ```yaml
 id: DATALOADER-SRD-002
@@ -57,7 +57,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## Block-Level Load Integrity
+## 3. Block-Level Load Integrity
 
 ```yaml
 id: DATALOADER-SRD-003
@@ -81,7 +81,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## Atomic Load Operation
+## 4. Atomic Load Operation
 
 ```yaml
 id: DATALOADER-SRD-004

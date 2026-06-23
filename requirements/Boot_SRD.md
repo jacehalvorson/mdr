@@ -1,12 +1,12 @@
 # BOOT SRD
 
 - [BOOT SRD](#boot-srd)
-  - [Chain of Trust](#chain-of-trust)
-  - [Signature Verification Failure Handling](#signature-verification-failure-handling)
-  - [Boot Time Budget](#boot-time-budget)
-  - [Memory Protection Before Application Handoff](#memory-protection-before-application-handoff)
+  - [1. Chain of Trust](#1-chain-of-trust)
+  - [2. Signature Verification Failure Handling](#2-signature-verification-failure-handling)
+  - [3. Boot Time Budget](#3-boot-time-budget)
+  - [4. Memory Protection Before Application Handoff](#4-memory-protection-before-application-handoff)
 
-## Chain of Trust
+## 1. Chain of Trust
 
 ```yaml
 id: BOOT-SRD-001
@@ -32,7 +32,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## Signature Verification Failure Handling
+## 2. Signature Verification Failure Handling
 
 ```yaml
 id: BOOT-SRD-002
@@ -56,7 +56,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## Boot Time Budget
+## 3. Boot Time Budget
 
 ```yaml
 id: BOOT-SRD-003
@@ -80,7 +80,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## Memory Protection Before Application Handoff
+## 4. Memory Protection Before Application Handoff
 
 ```yaml
 id: BOOT-SRD-004

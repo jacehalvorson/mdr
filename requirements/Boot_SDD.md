@@ -1,13 +1,13 @@
 # Boot SDD
 
 - [Boot SDD](#boot-sdd)
-  - [OTP Key Loading and Stage 1 Verification](#otp-key-loading-and-stage-1-verification)
-  - [SHA-256 Digest and ECDSA Signature Verification](#sha-256-digest-and-ecdsa-signature-verification)
-  - [Fault Handling on Verification Failure](#fault-handling-on-verification-failure)
-  - [Boot Stage Timing Deadlines](#boot-stage-timing-deadlines)
-  - [MPU Configuration Before Application Handoff](#mpu-configuration-before-application-handoff)
+  - [1. OTP Key Loading and Stage 1 Verification](#1-otp-key-loading-and-stage-1-verification)
+  - [2. SHA-256 Digest and ECDSA Signature Verification](#2-sha-256-digest-and-ecdsa-signature-verification)
+  - [3. Fault Handling on Verification Failure](#3-fault-handling-on-verification-failure)
+  - [4. Boot Stage Timing Deadlines](#4-boot-stage-timing-deadlines)
+  - [5. MPU Configuration Before Application Handoff](#5-mpu-configuration-before-application-handoff)
 
-## OTP Key Loading and Stage 1 Verification
+## 1. OTP Key Loading and Stage 1 Verification
 
 ```yaml
 id: BOOT-SDD-001
@@ -38,7 +38,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## SHA-256 Digest and ECDSA Signature Verification
+## 2. SHA-256 Digest and ECDSA Signature Verification
 
 ```yaml
 id: BOOT-SDD-002
@@ -70,7 +70,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## Fault Handling on Verification Failure
+## 3. Fault Handling on Verification Failure
 
 ```yaml
 id: BOOT-SDD-003
@@ -102,7 +102,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## Boot Stage Timing Deadlines
+## 4. Boot Stage Timing Deadlines
 
 ```yaml
 id: BOOT-SDD-004
@@ -137,7 +137,7 @@ downlinks:
 </details>
 <!-- /mdr:links -->
 
-## MPU Configuration Before Application Handoff
+## 5. MPU Configuration Before Application Handoff
 
 ```yaml
 id: BOOT-SDD-005
