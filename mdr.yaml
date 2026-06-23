@@ -1,6 +1,6 @@
 # MDR project configuration
 
-id_pattern: "[A-Z][A-Z0-9]+-\\d+"
+id_pattern: "[A-Z][A-Z0-9]*(?:-[A-Z]+)*-\\d+"
 annotation_marker: "@mdr"
 
 req_dirs:
