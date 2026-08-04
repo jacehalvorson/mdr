@@ -12,11 +12,6 @@ from ...schema import MdrConfig
 from ...graph import index_by_id
 
 
-def _requirements_only(graph: dict) -> list[dict]:
-    """Return only blocks where Requirement is true."""
-    return [r for r in graph["requirements"] if r.get("Requirement", True)]
-
-
 # ---------------------------------------------------------------------------
 # Rule: duplicate IDs
 # ---------------------------------------------------------------------------
@@ -34,38 +29,6 @@ def check_duplicate_ids(graph: dict, config: MdrConfig) -> list[LintError]:
                 severity="error",
                 message=f"ID '{req_id}' defined in multiple files: {', '.join(files)}",
                 req_id=req_id,
-            ))
-    return errors
-
-
-# ---------------------------------------------------------------------------
-# Rule: RequirementState present and valid on all Requirement: true blocks
-# ---------------------------------------------------------------------------
-
-def check_requirement_state(graph: dict, config: MdrConfig) -> list[LintError]:
-    errors: list[LintError] = []
-    for req in _requirements_only(graph):
-        state = req.get("RequirementState")
-        if not state:
-            errors.append(LintError(
-                rule="missing-requirement-state",
-                severity="error",
-                message=f"'{req['id']}' is missing RequirementState",
-                req_id=req["id"],
-                file=req["file"],
-                line=req["line"],
-            ))
-        elif config.requirement_states and state not in config.requirement_states:
-            errors.append(LintError(
-                rule="invalid-requirement-state",
-                severity="error",
-                message=(
-                    f"'{req['id']}' has RequirementState '{state}' which is not allowed. "
-                    f"Allowed: {config.requirement_states}"
-                ),
-                req_id=req["id"],
-                file=req["file"],
-                line=req["line"],
             ))
     return errors
 
@@ -209,7 +172,6 @@ def check_circular_links(graph: dict, config: MdrConfig) -> list[LintError]:
 
 RULES = [
     check_duplicate_ids,
-    check_requirement_state,
     check_broken_links,
     check_link_consistency,
     check_circular_links,

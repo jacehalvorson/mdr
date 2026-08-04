@@ -4,7 +4,7 @@ id_pattern: "[A-Z][A-Z0-9]*(?:-[A-Z]+)*-\\d+"
 annotation_marker: "@mdr"
 
 req_dirs:
-  - docs/requirements
+  - requirements
 
 requirement_states:
   - Draft
