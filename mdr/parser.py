@@ -31,6 +31,14 @@ _HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
 # Matches ![alt](src) image references
 _IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
 
+# Matches the machine-readable <!-- mdr:links --> block (and its paired
+# human-readable <details> display, if present) so it can be parsed into
+# uplinks/downlinks and stripped out of the requirement's prose body.
+_LINKS_BLOCK_RE = re.compile(
+    r"<!-- mdr:links\n(?P<yaml>.*?)-->.*?<!-- /mdr:links -->",
+    re.DOTALL,
+)
+
 
 @dataclass
 class Asset:
@@ -45,9 +53,11 @@ class Requirement:
     file: str          # repo-relative path
     line: int          # 1-based line where the yaml block opens
     title: str
-    body: str          # raw Markdown prose after the yaml block
+    body: str          # raw Markdown prose after the yaml block (mdr:links block removed)
     raw_meta: dict[str, Any] = field(default_factory=dict)
     assets: list[Asset] = field(default_factory=list)
+    link_uplinks: list[str] = field(default_factory=list)
+    link_downlinks: list[str] = field(default_factory=list)
 
     # Convenience accessors for common fields (may be absent → None / [])
     @property
@@ -63,11 +73,11 @@ class Requirement:
 
     @property
     def uplinks(self) -> list[str]:
-        return self.raw_meta.get("uplinks") or []
+        return self.link_uplinks
 
     @property
     def downlinks(self) -> list[str]:
-        return self.raw_meta.get("downlinks") or []
+        return self.link_downlinks
 
     def to_dict(self) -> dict:
         _reserved = {"id", "Requirement", "RequirementState", "uplinks", "downlinks", "title"}
@@ -146,6 +156,8 @@ def _extract_requirements(
         body_raw = text[block_end:next_start].strip()
         body = _trim_body_to_next_heading(body_raw) if i + 1 < len(candidates) else body_raw
 
+        uplinks, downlinks, body = _extract_links(body)
+
         assets = _resolve_assets(body, file_dir, config.root)
 
         requirements.append(
@@ -157,6 +169,8 @@ def _extract_requirements(
                 body=body,
                 raw_meta=meta,
                 assets=assets,
+                link_uplinks=uplinks,
+                link_downlinks=downlinks,
             )
         )
 
@@ -180,6 +194,31 @@ def _trim_body_to_next_heading(body: str) -> str:
     if m:
         return body[: m.start()].strip()
     return body
+
+
+def _extract_links(body: str) -> tuple[list[str], list[str], str]:
+    """
+    Parse the <!-- mdr:links --> block out of *body*.
+
+    Returns (uplinks, downlinks, body_without_links_block). If no block is
+    present, returns empty lists and the body unchanged.
+    """
+    m = _LINKS_BLOCK_RE.search(body)
+    if not m:
+        return [], [], body
+
+    try:
+        data = yaml.safe_load(m.group("yaml")) or {}
+    except yaml.YAMLError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+
+    uplinks = [str(u) for u in (data.get("uplinks") or [])]
+    downlinks = [str(d) for d in (data.get("downlinks") or [])]
+
+    stripped_body = (body[: m.start()] + body[m.end():]).strip()
+    return uplinks, downlinks, stripped_body
 
 
 def _resolve_assets(body: str, file_dir: Path, root: Path) -> list[Asset]:

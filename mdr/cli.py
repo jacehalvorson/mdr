@@ -34,10 +34,12 @@ console = Console(stderr=True)
 out = Console()  # stdout
 
 _YAML_BLOCK_RE = re.compile(r"```yaml\n(.*?)```", re.DOTALL)
-_FULL_LINKS_RE = re.compile(
-    r"<!-- mdr:links\n(.*?)-->\n(<details>.*?</details>)\n<!-- /mdr:links -->",
-    re.DOTALL,
-)
+# Matches just the machine-readable opening comment. A block may be "minimal"
+# (hand-authored, no display yet) or "full" (opening comment immediately
+# followed by a previously generated <details> block and closing marker) —
+# see _LINKS_TAIL_RE below, which detects which case applies.
+_LINKS_OPEN_RE = re.compile(r"<!-- mdr:links\n(?P<yaml>.*?)-->", re.DOTALL)
+_LINKS_TAIL_RE = re.compile(r"\n<details>.*?</details>\n<!-- /mdr:links -->", re.DOTALL)
 _CODE_REF_RE = re.compile(r"^(?P<file>.+?)#(?P<anchor>.+)$")
 _LINENO_RE = re.compile(r"^L\d+$")
 
@@ -425,7 +427,7 @@ def _update_links_in_file(
     offset = 0
     file_changed = False
 
-    for m in _FULL_LINKS_RE.finditer(text):
+    for m in _LINKS_OPEN_RE.finditer(text):
         req_id = None
         for end_pos, rid in yaml_ids:
             if end_pos <= m.start():
@@ -434,8 +436,10 @@ def _update_links_in_file(
             continue
 
         try:
-            links = yaml.safe_load(m.group(1)) or {}
+            links = yaml.safe_load(m.group("yaml")) or {}
         except yaml.YAMLError:
+            continue
+        if not isinstance(links, dict):
             continue
 
         uplinks: list[str] = links.get("uplinks") or []
@@ -458,14 +462,20 @@ def _update_links_in_file(
                     any_resolved = True
             resolved.append(link)
 
-        if not any_resolved:
+        # A "minimal" block (no <details> + closing marker yet) always needs
+        # its display generated, even if every anchor was already resolved.
+        # A "full" block only needs rewriting when resolution changed something.
+        tail_match = _LINKS_TAIL_RE.match(text, m.end())
+        is_minimal = tail_match is None
+        if not is_minimal and not any_resolved:
             continue
 
+        block_end = tail_match.end() if tail_match else m.end()
         new_block = _render_links_block(uplinks, resolved, current_dir, config, req_file_map)
         start = m.start() + offset
-        end = m.end() + offset
+        end = block_end + offset
         updated = updated[:start] + new_block + updated[end:]
-        offset += len(new_block) - (m.end() - m.start())
+        offset += len(new_block) - (block_end - m.start())
         file_changed = True
 
     if file_changed:

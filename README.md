@@ -68,10 +68,20 @@ annotation_marker: "@mdr"                         # marker used in source-code c
 req_dirs:
   - docs/requirements                             # directories (recursive) to scan for .md files
 
+requirement_states:                               # allowed values for the RequirementState field
+  - Draft                                         # (not currently enforced by `mdr lint` — see below)
+  - ReadyForReview
+  - ReviewComplete
+  - Accepted
+
 lint_plugins: []    # dotted Python import paths to third-party lint rules
-export_plugins: []  # dotted Python import paths to third-party exporters
-hooks: {}           # shell commands run before/after operations (like Git hooks)
+export_plugins: []  # dotted Python import paths to third-party exporters — parsed but not yet
+                    # invoked by any built-in command; see "Known limitations" below
+hooks: {}           # shell commands run before/after operations — parsed but not yet
+                    # executed by MDR; see "Known limitations" below
 ```
+
+If `id_pattern` is omitted, MDR falls back to a built-in default of `[A-Z][A-Z0-9]+-\d+` (e.g. `HLR-001`), which does **not** match multi-segment IDs like `BOOT-SDD-001`. Set `id_pattern` explicitly if your IDs use more than one hyphen.
 
 ---
 
@@ -86,6 +96,7 @@ The ` ```yaml ` block carries identity fields only. Reserved fields:
 | `id` | **Required.** Unique identifier matching `id_pattern`. |
 | `Requirement` | `true` (default) marks a formal requirement. `false` for non-normative blocks (assumptions, context, glossary). |
 | `title` | Optional override; defaults to the nearest Markdown heading above the block. |
+| `RequirementState` | Optional workflow status, e.g. `Draft`, `ReadyForReview`, `ReviewComplete`, `Accepted`. Must be one of `requirement_states` from `mdr.yaml` (see below); MDR does not currently validate this against the configured list, so any string is accepted. Drives the `--filter-state` option on `mdr trace`/`mdr ids` and row coloring in `mdr trace`. |
 
 Any additional fields are preserved as `custom_fields` in the graph and available to plugins.
 
@@ -113,7 +124,16 @@ downlinks:
 <!-- /mdr:links -->
 ```
 
-You can write function-name anchors initially (`src/auth/mfa.py#verify_totp`) and let `mdr update` resolve them to line numbers.
+You can hand-author just the minimal opening comment — `uplinks`/`downlinks` with function-name anchors (`src/auth/mfa.py#verify_totp`), no `<details>` block yet:
+
+```markdown
+<!-- mdr:links
+downlinks:
+  - src/auth/mfa.py#verify_totp
+-->
+```
+
+`mdr update` resolves the anchors to line numbers and generates the `<details>` block for you, turning it into the full form shown above. Once a file is in the full form, `mdr update` only rewrites it again when an anchor actually changes.
 
 ### Document structure
 
@@ -162,6 +182,7 @@ The graph is cached in `.mdr/` (gitignored) using content hashes. Only changed f
     {
       "id": "LLR-001",
       "Requirement": true,
+      "RequirementState": null,
       "uplinks": ["HLR-001"],
       "downlinks": ["src/auth/mfa.py#L42"],
       "body": "The system shall...",
@@ -231,20 +252,23 @@ Exit code 0 = clean. Warnings do not fail the build by default.
 ### `py -m mdr trace` — traceability matrix
 
 ```sh
-py -m mdr trace                          # table view
-py -m mdr trace --format json            # machine-readable
-py -m mdr trace --no-requirements-only  # include Requirement: false blocks
+py -m mdr trace                            # table view
+py -m mdr trace --format json              # machine-readable
+py -m mdr trace --filter-state Accepted    # only requirements in this RequirementState
 ```
 
-Shows each requirement alongside its uplinks, downlinks (to requirements), and code locations.
+Shows each requirement alongside its `RequirementState`, uplinks, downlinks (to requirements), and code locations.
+
+> **Known limitation:** `trace` always excludes `Requirement: false` blocks — the `--requirements-only` flag exists but has no way to be turned off from the CLI (there is no `--no-requirements-only`). To include non-normative blocks, query the JSON graph directly: `py -m mdr graph | jq '.requirements[] | select(.Requirement == false)'`.
 
 ---
 
 ### `py -m mdr ids` — list all IDs
 
 ```sh
-py -m mdr ids           # all requirement IDs, one per line
-py -m mdr ids --all     # include Requirement: false blocks
+py -m mdr ids                          # all requirement IDs, one per line
+py -m mdr ids --all                    # include Requirement: false blocks
+py -m mdr ids --filter-state Draft     # only requirements in this RequirementState
 ```
 
 Designed for shell scripting:
@@ -302,6 +326,8 @@ lint_plugins:
 
 ### Custom export plugins
 
+> **Not yet wired up.** `export_plugins` is parsed from `mdr.yaml` and the `ExportPlugin` protocol is defined in `mdr/plugins/api.py`, but no built-in command currently loads or invokes export plugins — there is no `mdr export` CLI command yet. The interface below describes the intended contract for when that lands.
+
 An export plugin writes output anywhere — HTML, Word, Confluence, Jira, a database:
 
 ```python
@@ -322,6 +348,8 @@ export_plugins:
 ```
 
 ### Hooks
+
+> **Not yet wired up.** `hooks` is parsed from `mdr.yaml` into `MdrConfig.hooks`, but nothing in MDR currently reads or executes it. The example below describes the intended shape for when hook execution lands.
 
 Shell commands run before or after operations:
 
@@ -364,6 +392,15 @@ Delete `.mdr/` at any time — it is fully reconstructed on the next run.
 
 ---
 
+## Known limitations
+
+- **Windows console encoding.** `mdr graph` (and other commands using `--format json`) can crash with `UnicodeEncodeError` on a default Windows console (cp1252) if any requirement body contains characters outside that codepage (e.g. `→`, `—`). Text-mode output degrades to `�` mojibake instead of crashing. Workaround: set `PYTHONIOENCODING=utf-8` or `chcp 65001` before running MDR, or redirect output and inspect the file with a UTF-8-aware tool.
+- **`trace --requirements-only` cannot be disabled.** See the note under `mdr trace` above.
+- **`export_plugins` and `hooks`** are configuration-only right now — see the notes under "Extending MDR" above.
+- **`relationships`** in `mdr.yaml` is parsed into `MdrConfig` but not currently read anywhere else; it has no effect today.
+
+---
+
 ## This repo's example requirements
 
 A secure-boot and data-loader chain-of-trust system. Every powerup verifies each
@@ -372,11 +409,11 @@ before transferring execution. The data loader enforces the same trust model for
 over-the-air software updates.
 
 ```text
-docs/requirements/
-  boot_SRD.md          — BOOT-SRD-001 … BOOT-SRD-004  (system requirements)
-  boot_SDD.md          — BOOT-SDD-001 … BOOT-SDD-005  (software design)
-  dataloader_SRD.md    — DATALOADER-SRD-001 … DATALOADER-SRD-004
-  dataloader_SDD.md    — DATALOADER-SDD-001 … DATALOADER-SDD-004
+requirements/
+  Boot_SRD.md          — BOOT-SRD-001 … BOOT-SRD-004  (system requirements)
+  Boot_SDD.md          — BOOT-SDD-001 … BOOT-SDD-005  (software design)
+  Dataloader_SRD.md    — DATALOADER-SRD-001 … DATALOADER-SRD-004
+  Dataloader_SDD.md    — DATALOADER-SDD-001 … DATALOADER-SDD-004
 
 src/boot/
   chain_of_trust.py    — @mdr: BOOT-SDD-001, BOOT-SDD-003, BOOT-SDD-004
@@ -387,7 +424,7 @@ src/dataloader/
   integrity.py         — @mdr: DATALOADER-SDD-002, DATALOADER-SDD-003
 ```
 
-Run the full workflow:
+`mdr.yaml`'s `req_dirs` may list additional directories beyond `requirements/` — check the file at the repo root for the current list. Run the full workflow:
 
 ```sh
 py -m mdr graph --format summary   # parse everything, build the graph
