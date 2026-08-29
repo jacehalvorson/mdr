@@ -291,6 +291,32 @@ Prints the full JSON record for a single requirement, including parsed body, res
 
 ---
 
+### `py -m mdr export` — render a report
+
+```sh
+py -m mdr export                                    # HTML report in ./mdr-export/, opens in your browser
+py -m mdr export --output build/report              # custom output directory
+py -m mdr export --title "Avionics Requirements"     # custom title
+py -m mdr export --theme dark                        # force dark theme (default: auto, follows OS + a manual toggle)
+py -m mdr export --repo-url https://github.com/org/repo/blob/main   # make code downlinks clickable
+py -m mdr export --filter-state Accepted             # only export requirements in this RequirementState
+py -m mdr export --no-requirements-only              # include Requirement: false blocks
+py -m mdr export --no-open                           # don't launch a browser (e.g. in CI)
+```
+
+Every exporter — the built-in `html` one or a third-party `export_plugins` entry from `mdr.yaml` — is called with the same `(graph, config, output_dir, **options)` contract (see "Custom export plugins" below), so a registered plugin runs automatically alongside the built-in export in the same invocation: `mdr export` is the one command that drives both.
+
+**Built-in `html` format:** a single, self-contained HTML file (no CDN dependencies — safe to archive, email, or open offline) with:
+- Markdown-rendered requirement bodies, grouped by source document
+- A live search box and `RequirementState` filter
+- Uplinks/downlinks as clickable in-page links (code downlinks become real links when `--repo-url` is set)
+- A light/dark theme toggle that remembers your preference
+- Print-friendly styling
+
+`--format` currently accepts only `html`; the exporter registry (`mdr/exporters/`) is designed to grow additional built-in formats (PDF, a static multi-page site, ...) without changing the CLI surface.
+
+---
+
 ## Extending MDR
 
 ### Custom lint plugins
@@ -325,9 +351,7 @@ lint_plugins:
 
 ### Custom export plugins
 
-> **Not yet wired up.** `export_plugins` is parsed from `mdr.yaml` and the `ExportPlugin` protocol is defined in `mdr/plugins/api.py`, but no built-in command currently loads or invokes export plugins — there is no `mdr export` CLI command yet. The interface below describes the intended contract for when that lands.
-
-An export plugin writes output anywhere — HTML, Word, Confluence, Jira, a database:
+Every export plugin registered in `mdr.yaml` runs on every `mdr export` invocation, alongside the built-in exporter selected by `--format`. A plugin writes output anywhere — HTML, Word, Confluence, Jira, a database:
 
 ```python
 import json
@@ -338,6 +362,8 @@ def run(graph: dict, config: object, output_dir: Path, **kwargs) -> None:
         json.dumps(graph["requirements"], indent=2)
     )
 ```
+
+`**kwargs` carries the same options `mdr export` passed to the built-in exporter: `format`, `title`, `theme`, `repo_url`. `graph` is already filtered per `--filter-state`/`--requirements-only`. `output_dir` is the same directory the built-in export wrote into (resolved relative to the project root, not the process's cwd).
 
 Register it in `mdr.yaml`:
 
@@ -417,6 +443,7 @@ pytest --cov=mdr --cov-report=html && open htmlcov/index.html  # browsable cover
 | `tests/test_update.py` | `mdr update`'s file rewriting — bootstrapping a minimal `<!-- mdr:links -->` block into full form, idempotency, unresolvable anchors left alone, byte-for-byte preservation of unrelated prose |
 | `tests/test_plugins.py` | Loading third-party lint plugins via dotted import path |
 | `tests/test_subprocess_encoding.py` | A real-subprocess regression guard for the Windows console encoding fix — deliberately not `click.testing.CliRunner`, which replaces `sys.stdout` with an in-memory buffer and would not exercise the actual OS-level encoding path |
+| `tests/test_export.py` | `mdr export` and the built-in HTML exporter — filtering, options, browser auto-open (mocked), export plugin invocation |
 
 Tests use the `project` fixture (`tests/conftest.py`) to build a throwaway `mdr.yaml` + requirement tree under `tmp_path`, or the `boot_dataloader` fixture for a realistic multi-file tree. Nothing under `tests/` ever touches this repo's own `requirements/`.
 
@@ -426,8 +453,9 @@ Tests use the `project` fixture (`tests/conftest.py`) to build a throwaway `mdr.
 
 ## Known limitations
 
-- **`export_plugins` and `hooks`** are configuration-only right now — see the notes under "Extending MDR" above.
+- **`hooks`** is configuration-only right now — see the note under "Extending MDR" above. (`export_plugins` is wired up via `mdr export`, as of this section's writing.)
 - **`relationships`** in `mdr.yaml` is parsed into `MdrConfig` but not currently read anywhere else; it has no effect today.
+- **`mdr export --format`** currently only supports `html`. The exporter registry is built to add more (see `mdr/exporters/`), but nothing else is implemented yet.
 
 ---
 

@@ -27,6 +27,9 @@ mdr = "mdr.cli:cli"
 where = ["."]
 include = ["mdr*"]
 
+[tool.setuptools.package-data]
+"mdr.exporters" = ["templates/*.jinja"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-markers"

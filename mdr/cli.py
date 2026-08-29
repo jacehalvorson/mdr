@@ -8,6 +8,7 @@ mdr lint           Run all lint rules; exit non-zero on errors.
 mdr trace          Print a traceability matrix (text or JSON).
 mdr ids            List all requirement IDs (one per line).
 mdr show <ID>      Print one requirement as JSON.
+mdr export         Render the graph via a built-in or plugin exporter.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import json
 import os
 import re
 import sys
+import webbrowser
 from pathlib import Path
 
 import yaml
@@ -28,6 +30,7 @@ from .schema import load_config
 from .graph import build_graph, load_cached_graph, index_by_id
 from .parser import scan_files, find_all_links_blocks
 from .plugins.builtins.lint import run as builtin_lint
+from .exporters import BUILTIN_EXPORTERS
 from ._types import LintError
 
 # On Windows, stdout/stderr default to the console's legacy codepage (e.g.
@@ -292,6 +295,112 @@ def cmd_show(ctx: click.Context, req_id: str) -> None:
         console.print(f"[red]No requirement with ID '{req_id}' found.[/]")
         sys.exit(1)
     out.print_json(json.dumps(req))
+
+
+# ---------------------------------------------------------------------------
+# mdr export
+# ---------------------------------------------------------------------------
+
+@cli.command("export")
+@click.option(
+    "--format", "fmt",
+    default="html",
+    type=click.Choice(sorted(BUILTIN_EXPORTERS)),
+    show_default=True,
+    help="Built-in export format.",
+)
+@click.option(
+    "--output", "output_dir",
+    default="mdr-export",
+    type=click.Path(file_okay=False),
+    show_default=True,
+    help="Directory to write the export into.",
+)
+@click.option("--title", default=None, help="Report title (default: 'MDR Requirements Report').")
+@click.option(
+    "--theme",
+    default="auto",
+    type=click.Choice(["light", "dark", "auto"]),
+    show_default=True,
+    help="HTML export color theme. 'auto' follows the viewer's OS preference with a manual toggle.",
+)
+@click.option(
+    "--repo-url",
+    default=None,
+    help="Base URL (e.g. https://github.com/org/repo/blob/main) used to turn code "
+         "downlinks into clickable links to the source line. Omit to leave them as plain text.",
+)
+@click.option("--filter-state", default=None, help="Only export requirements with this RequirementState.")
+@click.option(
+    "--requirements-only/--no-requirements-only", "req_only", default=True,
+    help="Only export blocks where Requirement is true (default: on).",
+)
+@click.option(
+    "--open/--no-open", "open_after", default=True,
+    help="Open the exported HTML file in the default browser when done (default: on).",
+)
+@click.pass_context
+def cmd_export(
+    ctx: click.Context,
+    fmt: str,
+    output_dir: str,
+    title: str | None,
+    theme: str,
+    repo_url: str | None,
+    filter_state: str | None,
+    req_only: bool,
+    open_after: bool,
+) -> None:
+    """
+    Export the requirement graph via a built-in or plugin exporter.
+
+    Every exporter — built-in or a third-party `export_plugins` entry from
+    mdr.yaml — receives the same (graph, config, output_dir, **options)
+    contract, so a plugin can produce an additional output (Confluence,
+    Jira, a second file format, ...) alongside the built-in export in the
+    same run.
+    """
+    config = ctx.obj["config"]
+    graph = build_graph(config)
+    graph = _filtered_graph(graph, filter_state, req_only)
+    # Relative to the project root (like every other path in mdr.yaml/the
+    # graph), not the process's cwd — consistent with --root targeting a
+    # different project than the one the shell happens to be sitting in.
+    out_dir = config.root / output_dir
+
+    options = {"title": title, "theme": theme, "repo_url": repo_url}
+
+    exporter = BUILTIN_EXPORTERS[fmt]
+    exporter(graph, config, out_dir, **options)
+    console.print(f"[bold green]Exported[/] '{fmt}' to [cyan]{out_dir}[/]")
+
+    for plugin_fn in config.load_export_plugins():
+        plugin_fn(graph, config, out_dir, format=fmt, **options)
+        console.print(f"[dim]Ran export plugin {plugin_fn.__module__}.{plugin_fn.__qualname__}[/]")
+
+    if fmt == "html" and open_after:
+        report_path = (out_dir / "report.html").resolve()
+        try:
+            opened = webbrowser.open(report_path.as_uri())
+        except webbrowser.Error:
+            opened = False
+        if opened:
+            console.print(f"[dim]Opened {report_path} in your browser.[/]")
+        else:
+            console.print(
+                f"[yellow]Couldn't open a browser automatically.[/] Open manually: {report_path}"
+            )
+
+
+def _filtered_graph(graph: dict, filter_state: str | None, req_only: bool) -> dict:
+    """Return a copy of *graph* narrowed to the filtered requirement set,
+    with edges/annotation_refs narrowed to match so export stats stay
+    internally consistent."""
+    reqs = _apply_filters(graph["requirements"], filter_state, req_only)
+    ids = {r["id"] for r in reqs}
+    edges = [e for e in graph.get("edges", []) if e["from"] in ids]
+    annotation_refs = [a for a in graph.get("annotation_refs", []) if a["req_id"] in ids]
+    return {**graph, "requirements": reqs, "edges": edges, "annotation_refs": annotation_refs}
 
 
 # ---------------------------------------------------------------------------

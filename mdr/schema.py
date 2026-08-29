@@ -34,12 +34,17 @@ class MdrConfig:
         return re.compile(self.id_pattern)
 
     def load_lint_plugins(self) -> list[Callable]:
-        plugins = []
-        for dotted in self.lint_plugins:
-            module_path, _, attr = dotted.rpartition(".")
-            module = importlib.import_module(module_path)
-            plugins.append(getattr(module, attr))
-        return plugins
+        return [_import_dotted(dotted) for dotted in self.lint_plugins]
+
+    def load_export_plugins(self) -> list[Callable]:
+        return [_import_dotted(dotted) for dotted in self.export_plugins]
+
+
+def _import_dotted(dotted: str) -> Callable:
+    """Import 'pkg.module.attr' and return the attr (used for lint_plugins/export_plugins)."""
+    module_path, _, attr = dotted.rpartition(".")
+    module = importlib.import_module(module_path)
+    return getattr(module, attr)
 
 
 def find_config_root(start: Path) -> Path:

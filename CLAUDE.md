@@ -22,13 +22,14 @@ py -m mdr update                   # resolve #symbol anchors to line numbers
 py -m mdr lint                     # validate — exits non-zero on errors
 py -m mdr trace                    # traceability matrix
 py -m mdr show <ID>                # inspect one requirement
+py -m mdr export --no-open         # render the HTML report (drop --no-open to auto-launch it)
 ```
 
 `tests/README.md`-equivalent doesn't exist — see the "Testing" section of `README.md` for what each test file covers.
 
 ## Architecture
 
-**Pipeline:** `parser.py` (file → `Requirement` objects) → `graph.py` (`Requirement`s → cached JSON graph with derived edges) → `cli.py` (graph → command output) → `plugins/builtins/lint.py` (graph → `LintError`s).
+**Pipeline:** `parser.py` (file → `Requirement` objects) → `graph.py` (`Requirement`s → cached JSON graph with derived edges) → `cli.py` (graph → command output) → `plugins/builtins/lint.py` (graph → `LintError`s) / `exporters/` (graph → a report file).
 
 - **`mdr/schema.py`** — loads `mdr.yaml`, walking up from cwd to find it. `MdrConfig` is passed everywhere; nothing reads `mdr.yaml` directly outside this module.
 - **`mdr/parser.py`** — turns one `.md` file's text into `Requirement` objects. Detection rule: any ` ```yaml ` fence containing an `id` matching `config.id_pattern`. A requirement's body runs from the end of its yaml fence to the start of the next requirement's fence (trimmed at the next heading).
@@ -38,7 +39,11 @@ py -m mdr show <ID>                # inspect one requirement
   - **Caching**: `.mdr/` (gitignored) holds a manifest (`repo path → {sha, mtime}`) plus per-entry cache files keyed by `_cache_key(content_sha, config_sha)`. The config hash is folded into the cache key deliberately — parsing behavior depends on `config.id_pattern`/`config.root`, so two builds with identical file content but different config must not share a cache entry. If you touch caching, preserve this: a raw content-hash-only cache key reintroduces a real bug (a `mdr.yaml` change silently not invalidating results for byte-identical files) that `tests/test_graph_cache.py::test_changing_mdr_yaml_invalidates_all_cache_entries` guards against.
 - **`mdr/cli.py`** — one Click command per subcommand (`graph`, `update`, `lint`, `trace`, `ids`, `show`). Two `rich.Console` instances are module-level singletons (`console` for stderr, `out` for stdout) — this is safe with `click.testing.CliRunner` because `Console` resolves `sys.stdout`/`sys.stderr` dynamically on each write, not at construction time.
   - `stdout`/`stderr` are reconfigured to UTF-8 at import time (top of the file). Do not remove this — Windows consoles default to a legacy codepage (cp1252) that cannot represent arbitrary Unicode in requirement prose, and Rich's legacy-Windows renderer will raise `UnicodeEncodeError` without it. This is specifically **not** caught by `CliRunner`-based tests (which replace `sys.stdout` with an in-memory buffer, bypassing the real OS encoding path) — `tests/test_subprocess_encoding.py` covers it via a real subprocess instead.
-- **`mdr/plugins/`** — `api.py` defines the `LintPlugin`/`ExportPlugin` protocol contracts (duck-typed, no base class required). `builtins/lint.py` holds the four built-in rules (`duplicate-id`, `broken-uplink`, `broken-downlink`, `inconsistent-links`, `circular-link`) and is the model for third-party lint plugins registered via `lint_plugins:` in `mdr.yaml`. **`export_plugins` and `hooks`** are parsed into `MdrConfig` but not yet invoked anywhere in the codebase — see the README's "Known limitations" before assuming either does something.
+- **`mdr/plugins/`** — `api.py` defines the `LintPlugin`/`ExportPlugin` protocol contracts (duck-typed, no base class required). `builtins/lint.py` holds the four built-in rules (`duplicate-id`, `broken-uplink`, `broken-downlink`, `inconsistent-links`, `circular-link`) and is the model for third-party lint plugins registered via `lint_plugins:` in `mdr.yaml`. **`hooks`** is parsed into `MdrConfig` but not yet invoked anywhere — see the README's "Known limitations" before assuming it does something.
+- **`mdr/exporters/`** — built-in exporters for `mdr export`, registered by name in `BUILTIN_EXPORTERS` (`mdr/exporters/__init__.py`). Every exporter — built-in or a third-party `export_plugins` dotted path from `mdr.yaml` — satisfies the exact same `ExportPlugin` contract from `mdr/plugins/api.py`, so `cmd_export` in `cli.py` calls both uniformly; adding a new built-in format means writing one such callable and registering it, no CLI changes needed beyond the `--format` choice list.
+  - **`html.py`** renders `mdr/exporters/templates/report.html.jinja` via Jinja2 — a single self-contained file (all CSS/JS inlined, no CDN calls) so the report can be archived/emailed/opened offline. Requirement bodies are rendered through `mistune` (`escape=True`, so embedded raw HTML in requirement prose is escaped, not executed). Uplinks/downlinks are resolved against the *filtered* graph the CLI already narrowed by `--filter-state`/`--requirements-only` — a link to a requirement outside that filtered set renders as a plain (non-clickable) "unresolved" pill rather than a broken anchor.
+  - `cmd_export` in `cli.py` resolves `--output` relative to `config.root`, not the process's cwd (like every other path in the codebase) — this was a real bug caught by `tests/test_export.py` before being fixed; don't reintroduce a bare `Path(output_dir)`.
+  - Browser auto-open uses the stdlib `webbrowser` module (cross-platform, no extra dependency) and is deliberately non-fatal — a headless/CI environment with no browser just prints a message instead of failing the export.
 
 ## Working in this repo
 
