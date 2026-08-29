@@ -391,6 +391,39 @@ Delete `.mdr/` at any time — it is fully reconstructed on the next run.
 
 ---
 
+## Testing
+
+```sh
+pip install -e ".[dev]"   # installs pytest, pytest-cov
+pytest                    # run the full suite
+```
+
+```sh
+pytest -v                          # verbose, one line per test
+pytest tests/test_parser.py        # just one file
+pytest tests/test_cli.py -k trace  # just tests with "trace" in the name
+pytest -x                          # stop at first failure
+pytest --cov=mdr --cov-report=term-missing   # with coverage
+pytest --cov=mdr --cov-report=html && open htmlcov/index.html  # browsable coverage report
+```
+
+| File | Covers |
+| --- | --- |
+| `tests/test_golden_workflow.py` | The full `graph → update → lint → trace → show` workflow end to end, against a real fixture tree (`tests/fixtures/boot_dataloader/`) — the highest-value test in the suite; a parser/graph regression that silently drops uplinks or downlinks shows up here immediately |
+| `tests/test_parser.py` | Fence detection, `id_pattern` matching, title/body extraction, `<!-- mdr:links -->` parsing, asset resolution |
+| `tests/test_lint_rules.py` | Each built-in lint rule in isolation |
+| `tests/test_graph_cache.py` | `.mdr/` cache correctness — mtime shortcut, hash-based invalidation, `mdr.yaml`-change invalidation, `--force` |
+| `tests/test_cli.py` | Every documented flag across all five commands, plus error paths |
+| `tests/test_update.py` | `mdr update`'s file rewriting — bootstrapping a minimal `<!-- mdr:links -->` block into full form, idempotency, unresolvable anchors left alone, byte-for-byte preservation of unrelated prose |
+| `tests/test_plugins.py` | Loading third-party lint plugins via dotted import path |
+| `tests/test_subprocess_encoding.py` | A real-subprocess regression guard for the Windows console encoding fix — deliberately not `click.testing.CliRunner`, which replaces `sys.stdout` with an in-memory buffer and would not exercise the actual OS-level encoding path |
+
+Tests use the `project` fixture (`tests/conftest.py`) to build a throwaway `mdr.yaml` + requirement tree under `tmp_path`, or the `boot_dataloader` fixture for a realistic multi-file tree. Nothing under `tests/` ever touches this repo's own `requirements/`.
+
+**CI:** `.github/workflows/tests.yml` runs the suite on every push/PR across Windows, Linux, and macOS (Python 3.11 and 3.12), plus a smoke-test step that runs the documented workflow against this repo's own example requirements.
+
+---
+
 ## Known limitations
 
 - **`export_plugins` and `hooks`** are configuration-only right now — see the notes under "Extending MDR" above.
