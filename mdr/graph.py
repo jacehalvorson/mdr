@@ -119,6 +119,16 @@ def _config_sha(config: MdrConfig) -> str:
 _CONFIG_SHA_KEY = "__mdr_config_sha__"
 
 
+def _cache_key(content_sha: str, config_sha: str) -> str:
+    """
+    Per-file cache entries must be scoped to the config that produced them —
+    parsing depends on config.id_pattern (which fences count as requirements)
+    and config.root (asset path resolution), so a config change can change
+    the parse result for byte-identical file content.
+    """
+    return f"{content_sha}_{config_sha}"
+
+
 # ---------------------------------------------------------------------------
 # Main entry points
 # ---------------------------------------------------------------------------
@@ -152,7 +162,7 @@ def build_graph(config: MdrConfig, *, force: bool = False) -> dict:
 
         # Fast path: mtime unchanged → skip hashing
         if not force and entry.get("mtime") == current_mtime:
-            cached = _load_cache_entry(root, entry["sha"])
+            cached = _load_cache_entry(root, _cache_key(entry["sha"], current_config_sha))
             if cached is not None:
                 all_reqs.extend(cached)
                 continue
@@ -162,7 +172,7 @@ def build_graph(config: MdrConfig, *, force: bool = False) -> dict:
 
         # Try cache by hash (file renamed but content unchanged)
         if not force:
-            cached = _load_cache_entry(root, sha)
+            cached = _load_cache_entry(root, _cache_key(sha, current_config_sha))
             if cached is not None:
                 all_reqs.extend(cached)
                 manifest[repo_key] = {"sha": sha, "mtime": current_mtime}
@@ -171,7 +181,7 @@ def build_graph(config: MdrConfig, *, force: bool = False) -> dict:
         # Cache miss → reparse
         reqs = parse_file(md_path, config)
         req_dicts = [r.to_dict() for r in reqs]
-        _save_cache_entry(root, sha, req_dicts)
+        _save_cache_entry(root, _cache_key(sha, current_config_sha), req_dicts)
         all_reqs.extend(req_dicts)
         manifest[repo_key] = {"sha": sha, "mtime": current_mtime}
 

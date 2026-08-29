@@ -252,14 +252,13 @@ Exit code 0 = clean. Warnings do not fail the build by default.
 ### `py -m mdr trace` — traceability matrix
 
 ```sh
-py -m mdr trace                            # table view
-py -m mdr trace --format json              # machine-readable
-py -m mdr trace --filter-state Accepted    # only requirements in this RequirementState
+py -m mdr trace                              # table view
+py -m mdr trace --format json                # machine-readable
+py -m mdr trace --filter-state Accepted      # only requirements in this RequirementState
+py -m mdr trace --no-requirements-only       # include Requirement: false blocks
 ```
 
 Shows each requirement alongside its `RequirementState`, uplinks, downlinks (to requirements), and code locations.
-
-> **Known limitation:** `trace` always excludes `Requirement: false` blocks — the `--requirements-only` flag exists but has no way to be turned off from the CLI (there is no `--no-requirements-only`). To include non-normative blocks, query the JSON graph directly: `py -m mdr graph | jq '.requirements[] | select(.Requirement == false)'`.
 
 ---
 
@@ -394,8 +393,6 @@ Delete `.mdr/` at any time — it is fully reconstructed on the next run.
 
 ## Known limitations
 
-- **Windows console encoding.** `mdr graph` (and other commands using `--format json`) can crash with `UnicodeEncodeError` on a default Windows console (cp1252) if any requirement body contains characters outside that codepage (e.g. `→`, `—`). Text-mode output degrades to `�` mojibake instead of crashing. Workaround: set `PYTHONIOENCODING=utf-8` or `chcp 65001` before running MDR, or redirect output and inspect the file with a UTF-8-aware tool.
-- **`trace --requirements-only` cannot be disabled.** See the note under `mdr trace` above.
 - **`export_plugins` and `hooks`** are configuration-only right now — see the notes under "Extending MDR" above.
 - **`relationships`** in `mdr.yaml` is parsed into `MdrConfig` but not currently read anywhere else; it has no effect today.
 

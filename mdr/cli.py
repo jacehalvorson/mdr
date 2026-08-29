@@ -26,20 +26,27 @@ from rich import box
 
 from .schema import load_config
 from .graph import build_graph, load_cached_graph, index_by_id
-from .parser import scan_files
+from .parser import scan_files, find_all_links_blocks
 from .plugins.builtins.lint import run as builtin_lint
 from ._types import LintError
+
+# On Windows, stdout/stderr default to the console's legacy codepage (e.g.
+# cp1252), which cannot represent arbitrary Unicode. Requirement prose is
+# free-form Markdown and routinely contains characters outside that codepage
+# (em dashes, arrows, ...), which previously crashed Rich's legacy-console
+# writer with UnicodeEncodeError. Force UTF-8 so any Unicode content — and in
+# particular `--format json` output meant to be piped to jq/scripts — can
+# never fail to encode.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass  # non-standard stream (e.g. redirected to something without reconfigure)
 
 console = Console(stderr=True)
 out = Console()  # stdout
 
 _YAML_BLOCK_RE = re.compile(r"```yaml\n(.*?)```", re.DOTALL)
-# Matches just the machine-readable opening comment. A block may be "minimal"
-# (hand-authored, no display yet) or "full" (opening comment immediately
-# followed by a previously generated <details> block and closing marker) —
-# see _LINKS_TAIL_RE below, which detects which case applies.
-_LINKS_OPEN_RE = re.compile(r"<!-- mdr:links\n(?P<yaml>.*?)-->", re.DOTALL)
-_LINKS_TAIL_RE = re.compile(r"\n<details>.*?</details>\n<!-- /mdr:links -->", re.DOTALL)
 _CODE_REF_RE = re.compile(r"^(?P<file>.+?)#(?P<anchor>.+)$")
 _LINENO_RE = re.compile(r"^L\d+$")
 
@@ -163,7 +170,7 @@ def _print_lint_errors(errors: list[LintError]) -> None:
 @cli.command("trace")
 @click.option("--format", "fmt", default="table", type=click.Choice(["table", "json"]))
 @click.option("--filter-state", default=None, help="Only show requirements with this RequirementState.")
-@click.option("--requirements-only", "req_only", is_flag=True, default=True,
+@click.option("--requirements-only/--no-requirements-only", "req_only", default=True,
               help="Only show blocks where Requirement is true (default: on).")
 @click.pass_context
 def cmd_trace(
@@ -427,27 +434,17 @@ def _update_links_in_file(
     offset = 0
     file_changed = False
 
-    for m in _LINKS_OPEN_RE.finditer(text):
+    for block in find_all_links_blocks(text):
         req_id = None
         for end_pos, rid in yaml_ids:
-            if end_pos <= m.start():
+            if end_pos <= block.start:
                 req_id = rid
         if req_id is None:
             continue
 
-        try:
-            links = yaml.safe_load(m.group("yaml")) or {}
-        except yaml.YAMLError:
-            continue
-        if not isinstance(links, dict):
-            continue
-
-        uplinks: list[str] = links.get("uplinks") or []
-        downlinks: list[str] = links.get("downlinks") or []
-
         resolved: list[str] = []
         any_resolved = False
-        for link in downlinks:
+        for link in block.downlinks:
             cm = _CODE_REF_RE.match(link)
             if cm and not _LINENO_RE.match(cm.group("anchor")):
                 lineno = _find_annotation_line(
@@ -465,17 +462,16 @@ def _update_links_in_file(
         # A "minimal" block (no <details> + closing marker yet) always needs
         # its display generated, even if every anchor was already resolved.
         # A "full" block only needs rewriting when resolution changed something.
-        tail_match = _LINKS_TAIL_RE.match(text, m.end())
-        is_minimal = tail_match is None
-        if not is_minimal and not any_resolved:
+        if not block.is_minimal and not any_resolved:
             continue
 
-        block_end = tail_match.end() if tail_match else m.end()
-        new_block = _render_links_block(uplinks, resolved, current_dir, config, req_file_map)
-        start = m.start() + offset
-        end = block_end + offset
+        new_block = _render_links_block(
+            block.uplinks, resolved, current_dir, config, req_file_map
+        )
+        start = block.start + offset
+        end = block.end + offset
         updated = updated[:start] + new_block + updated[end:]
-        offset += len(new_block) - (block_end - m.start())
+        offset += len(new_block) - (block.end - block.start)
         file_changed = True
 
     if file_changed:

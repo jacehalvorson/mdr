@@ -26,3 +26,11 @@ mdr = "mdr.cli:cli"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["mdr*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+
+[tool.coverage.run]
+source = ["mdr"]
+omit = ["tests/*"]

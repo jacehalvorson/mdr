@@ -5,7 +5,6 @@ annotation_marker: "@mdr"
 
 req_dirs:
   - requirements
-  - inbetween/requirements
 
 requirement_states:
   - Draft

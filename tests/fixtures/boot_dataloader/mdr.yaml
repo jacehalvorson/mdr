@@ -1,0 +1,15 @@
+id_pattern: "[A-Z][A-Z0-9]*(?:-[A-Z]+)*-\\d+"
+annotation_marker: "@mdr"
+
+req_dirs:
+  - requirements
+
+requirement_states:
+  - Draft
+  - ReadyForReview
+  - ReviewComplete
+  - Accepted
+
+lint_plugins: []
+export_plugins: []
+hooks: {}

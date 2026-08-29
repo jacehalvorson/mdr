@@ -31,13 +31,68 @@ _HEADING_RE = re.compile(r"^#{1,6}\s+(.+)$", re.MULTILINE)
 # Matches ![alt](src) image references
 _IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)]+)\)")
 
-# Matches the machine-readable <!-- mdr:links --> block (and its paired
-# human-readable <details> display, if present) so it can be parsed into
-# uplinks/downlinks and stripped out of the requirement's prose body.
-_LINKS_BLOCK_RE = re.compile(
-    r"<!-- mdr:links\n(?P<yaml>.*?)-->.*?<!-- /mdr:links -->",
-    re.DOTALL,
-)
+# --- <!-- mdr:links --> block detection -------------------------------------
+#
+# A block may be "minimal" (just the machine-readable opening comment,
+# hand-authored and not yet expanded by `mdr update`) or "full" (the opening
+# comment immediately followed by a previously generated <details> display
+# and closing marker). find_links_block() below is the single source of
+# truth for recognizing both forms — it is used both here (to read
+# uplinks/downlinks into the graph) and by mdr/cli.py's `mdr update` (to
+# resolve anchors and expand a minimal block into full form). Keeping this
+# logic in one place avoids the two call sites' regexes drifting apart.
+_LINKS_OPEN_RE = re.compile(r"<!-- mdr:links\n(?P<yaml>.*?)-->", re.DOTALL)
+_LINKS_TAIL_RE = re.compile(r"\n<details>.*?</details>\n<!-- /mdr:links -->", re.DOTALL)
+
+
+@dataclass
+class LinksBlockMatch:
+    uplinks: list[str]
+    downlinks: list[str]
+    start: int          # start index of the whole block (opening comment)
+    end: int             # end index — past the tail if present, else past the opening comment
+    is_minimal: bool    # True if no <details> + closing marker followed the opening comment
+
+
+def find_links_block(text: str, pos: int = 0) -> LinksBlockMatch | None:
+    """Find the next <!-- mdr:links --> block in *text* at or after *pos*."""
+    m = _LINKS_OPEN_RE.search(text, pos)
+    if not m:
+        return None
+
+    try:
+        data = yaml.safe_load(m.group("yaml")) or {}
+    except yaml.YAMLError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+
+    uplinks = [str(u) for u in (data.get("uplinks") or [])]
+    downlinks = [str(d) for d in (data.get("downlinks") or [])]
+
+    tail_match = _LINKS_TAIL_RE.match(text, m.end())
+    block_end = tail_match.end() if tail_match else m.end()
+
+    return LinksBlockMatch(
+        uplinks=uplinks,
+        downlinks=downlinks,
+        start=m.start(),
+        end=block_end,
+        is_minimal=tail_match is None,
+    )
+
+
+def find_all_links_blocks(text: str) -> list[LinksBlockMatch]:
+    """Find every <!-- mdr:links --> block in *text*, left to right."""
+    blocks: list[LinksBlockMatch] = []
+    pos = 0
+    while True:
+        match = find_links_block(text, pos)
+        if match is None:
+            break
+        blocks.append(match)
+        pos = match.end
+    return blocks
 
 
 @dataclass
@@ -203,22 +258,12 @@ def _extract_links(body: str) -> tuple[list[str], list[str], str]:
     Returns (uplinks, downlinks, body_without_links_block). If no block is
     present, returns empty lists and the body unchanged.
     """
-    m = _LINKS_BLOCK_RE.search(body)
-    if not m:
+    match = find_links_block(body)
+    if match is None:
         return [], [], body
 
-    try:
-        data = yaml.safe_load(m.group("yaml")) or {}
-    except yaml.YAMLError:
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
-
-    uplinks = [str(u) for u in (data.get("uplinks") or [])]
-    downlinks = [str(d) for d in (data.get("downlinks") or [])]
-
-    stripped_body = (body[: m.start()] + body[m.end():]).strip()
-    return uplinks, downlinks, stripped_body
+    stripped_body = (body[: match.start] + body[match.end:]).strip()
+    return match.uplinks, match.downlinks, stripped_body
 
 
 def _resolve_assets(body: str, file_dir: Path, root: Path) -> list[Asset]:
