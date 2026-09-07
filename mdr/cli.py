@@ -27,7 +27,7 @@ from rich.table import Table
 from rich import box
 
 from .schema import load_config
-from .graph import build_graph, load_cached_graph, index_by_id
+from .graph import build_graph, load_cached_graph, index_by_id, annotation_ids
 from .parser import scan_files, find_all_links_blocks
 from .plugins.builtins.lint import run as builtin_lint
 from .exporters import BUILTIN_EXPORTERS
@@ -441,17 +441,36 @@ def _build_req_file_map(config) -> dict[str, str]:
     return result
 
 
+def _read_lines(file_path: Path) -> list[str]:
+    try:
+        return file_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+
+
 def _find_annotation_line(file_path: Path, req_id: str, symbol: str, config) -> int | None:
     """Return the line number where `@mdr: req_id` and `symbol` appear together."""
-    marker = config.annotation_marker
-    try:
-        lines = file_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    for lineno, line in enumerate(lines, start=1):
-        if symbol in line and f"{marker}: {req_id}" in line:
+    for lineno, line in enumerate(_read_lines(file_path), start=1):
+        if symbol in line and req_id in annotation_ids(line, config):
             return lineno
     return None
+
+
+def _annotation_ids_at_line(file_path: Path, lineno: int, config) -> list[str]:
+    """Return the requirement IDs annotated on 1-based *lineno* of *file_path*."""
+    lines = _read_lines(file_path)
+    if lineno < 1 or lineno > len(lines):
+        return []
+    return annotation_ids(lines[lineno - 1], config)
+
+
+def _find_annotation_lines_for_id(file_path: Path, req_id: str, config) -> list[int]:
+    """Return every line number in *file_path* annotated with `@mdr: req_id`."""
+    return [
+        lineno
+        for lineno, line in enumerate(_read_lines(file_path), start=1)
+        if req_id in annotation_ids(line, config)
+    ]
 
 
 def _rel_href(link: str, current_dir: Path, config, req_file_map: dict[str, str]) -> str:
@@ -555,17 +574,40 @@ def _update_links_in_file(
         any_resolved = False
         for link in block.downlinks:
             cm = _CODE_REF_RE.match(link)
-            if cm and not _LINENO_RE.match(cm.group("anchor")):
-                lineno = _find_annotation_line(
-                    config.root / cm.group("file"), req_id, cm.group("anchor"), config
-                )
-                if lineno is not None:
-                    new_link = f"{cm.group('file')}#L{lineno}"
-                    console.print(
-                        f"  [cyan]{req_id}[/]  {link} → [green]#L{lineno}[/]"
-                    )
-                    link = new_link
-                    any_resolved = True
+            if cm:
+                file_part = cm.group("file")
+                anchor = cm.group("anchor")
+                if _LINENO_RE.match(anchor):
+                    # Already resolved once — but that #L<n> is only a
+                    # snapshot of where the annotation was *at the time*, and
+                    # nothing else re-checks it afterward (see
+                    # check_stale_line_refs in plugins/builtins/lint.py). If
+                    # the annotated line has since moved and there is exactly
+                    # one unambiguous candidate for this req_id in the file,
+                    # heal it here so re-running `update` after an edit is
+                    # enough to fix drift without hand-reverting to #symbol
+                    # form. Ambiguous (0 or >1 candidates) cases are left
+                    # alone for lint to flag instead of guessing.
+                    lineno = int(anchor[1:])
+                    if req_id not in _annotation_ids_at_line(config.root / file_part, lineno, config):
+                        candidates = _find_annotation_lines_for_id(config.root / file_part, req_id, config)
+                        if len(candidates) == 1 and candidates[0] != lineno:
+                            new_lineno = candidates[0]
+                            new_link = f"{file_part}#L{new_lineno}"
+                            console.print(
+                                f"  [cyan]{req_id}[/]  {link} → [yellow]#L{new_lineno}[/] (drifted)"
+                            )
+                            link = new_link
+                            any_resolved = True
+                else:
+                    lineno = _find_annotation_line(config.root / file_part, req_id, anchor, config)
+                    if lineno is not None:
+                        new_link = f"{file_part}#L{lineno}"
+                        console.print(
+                            f"  [cyan]{req_id}[/]  {link} → [green]#L{lineno}[/]"
+                        )
+                        link = new_link
+                        any_resolved = True
             resolved.append(link)
 
         # A "minimal" block (no <details> + closing marker yet) always needs

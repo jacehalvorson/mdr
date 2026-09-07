@@ -7,6 +7,7 @@ from mdr.plugins.builtins.lint import (
     check_circular_links,
     check_duplicate_ids,
     check_link_consistency,
+    check_stale_line_refs,
 )
 
 
@@ -92,6 +93,47 @@ def test_downlink_to_existing_code_file_is_clean(project):
         "src/thing.py": "def f(): pass\n",
     })
     assert check_broken_links(graph, config) == []
+
+
+def test_stale_downlink_flagged_when_line_no_longer_matches_annotation(project):
+    # The downlink claims the annotation is on line 1, but it has since
+    # moved to line 2 (e.g. a line was inserted above it) — nothing else
+    # in lint catches this, only check_stale_line_refs does.
+    graph, config = _build(project, {
+        "requirements/a.md": _requirement("HLR-001", downlinks=["src/thing.py#L1"]),
+        "src/thing.py": "# comment\ndef f():  # @mdr: HLR-001\n    pass\n",
+    })
+    errors = check_stale_line_refs(graph, config)
+    assert len(errors) == 1
+    assert errors[0].rule == "stale-downlink"
+    assert errors[0].severity == "error"
+
+
+def test_stale_downlink_not_flagged_when_line_matches_annotation(project):
+    graph, config = _build(project, {
+        "requirements/a.md": _requirement("HLR-001", downlinks=["src/thing.py#L1"]),
+        "src/thing.py": "def f():  # @mdr: HLR-001\n    pass\n",
+    })
+    assert check_stale_line_refs(graph, config) == []
+
+
+def test_stale_downlink_not_flagged_for_missing_code_file(project):
+    # Already reported by check_broken_links — check_stale_line_refs must
+    # not also fire (and must not raise) when the file doesn't exist.
+    graph, config = _build(project, {
+        "requirements/a.md": _requirement("HLR-001", downlinks=["src/does_not_exist.py#L1"]),
+    })
+    assert check_stale_line_refs(graph, config) == []
+
+
+def test_stale_downlink_not_flagged_for_unresolved_symbol_form(project):
+    # #symbol anchors haven't been resolved to a line yet, so there is
+    # nothing to have drifted — that's mdr update's job to check.
+    graph, config = _build(project, {
+        "requirements/a.md": _requirement("HLR-001", downlinks=["src/thing.py#do_the_thing"]),
+        "src/thing.py": "def do_the_thing(): pass\n",
+    })
+    assert check_stale_line_refs(graph, config) == []
 
 
 def test_inconsistent_links_when_downlink_target_lacks_reciprocal_uplink(project):

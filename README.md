@@ -215,7 +215,9 @@ py -m mdr update
 
 Scans every `<!-- mdr:links -->` block for code downlinks with function-name anchors (`file.py#symbol`). For each one, finds the matching `@mdr: ID` annotation in the source file and rewrites the anchor to the exact line number (`file.py#L42`). Also regenerates the `<details>` display block with updated hrefs.
 
-Run this after adding new `@mdr` annotations or after code moves between files. The command is idempotent — links already in `#L<n>` form are left untouched.
+Run this after adding new `@mdr` annotations or after code moves between files. The command is idempotent — an already-resolved `#L<n>` link is left untouched as long as its line still carries the matching `@mdr: ID` annotation.
+
+If the annotated line has since moved (code inserted or removed above it), `update` re-checks it: when the requirement is annotated on exactly one line in that file, the link is silently corrected to the new line number (printed as `... → #Lxx (drifted)`); when the same ID is annotated on more than one line in that file, the correct target is ambiguous and the link is left as-is — `mdr lint`'s `stale-downlink` rule (below) will flag it so it doesn't go unnoticed.
 
 ---
 
@@ -234,6 +236,7 @@ py -m mdr lint --no-warn           # suppress warnings, only show errors
 | `duplicate-id` | error | Same ID defined in more than one file |
 | `broken-uplink` | error | `uplinks:` references a non-existent ID |
 | `broken-downlink` | error/warning | Requirement downlink references a non-existent ID (error), or code downlink references a missing file (warning) |
+| `stale-downlink` | error | A `file.py#L42`-style code downlink no longer has a matching `@mdr: ID` annotation at that line — the annotated line has drifted (e.g. code was inserted/removed above it) and `mdr update` could not auto-heal it because the ID is annotated on more than one line in that file. Run `mdr update`; if the link still doesn't resolve, disambiguate by hand. |
 | `inconsistent-links` | warning | Explicit uplinks and downlinks contradict each other |
 | `circular-link` | error | Cycle detected in the uplink graph |
 
@@ -440,7 +443,7 @@ pytest --cov=mdr --cov-report=html && open htmlcov/index.html  # browsable cover
 | `tests/test_lint_rules.py` | Each built-in lint rule in isolation |
 | `tests/test_graph_cache.py` | `.mdr/` cache correctness — mtime shortcut, hash-based invalidation, `mdr.yaml`-change invalidation, `--force` |
 | `tests/test_cli.py` | Every documented flag across all five commands, plus error paths |
-| `tests/test_update.py` | `mdr update`'s file rewriting — bootstrapping a minimal `<!-- mdr:links -->` block into full form, idempotency, unresolvable anchors left alone, byte-for-byte preservation of unrelated prose |
+| `tests/test_update.py` | `mdr update`'s file rewriting — bootstrapping a minimal `<!-- mdr:links -->` block into full form, idempotency, healing a drifted `#L<n>` when unambiguous, leaving it alone when ambiguous, unresolvable anchors left alone, byte-for-byte preservation of unrelated prose |
 | `tests/test_plugins.py` | Loading third-party lint plugins via dotted import path |
 | `tests/test_subprocess_encoding.py` | A real-subprocess regression guard for the Windows console encoding fix — deliberately not `click.testing.CliRunner`, which replaces `sys.stdout` with an in-memory buffer and would not exercise the actual OS-level encoding path |
 | `tests/test_export.py` | `mdr export` and the built-in HTML exporter — filtering, options, browser auto-open (mocked), export plugin invocation |

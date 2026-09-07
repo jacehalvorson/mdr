@@ -7,9 +7,14 @@ Third-party plugins follow the same signature and are appended at runtime.
 """
 from __future__ import annotations
 
+import re
+
 from ..._types import LintError
 from ...schema import MdrConfig
 from ...graph import index_by_id
+
+_CODE_REF_RE = re.compile(r"^(?P<file>.+?)#(?P<anchor>.+)$")
+_LINENO_RE = re.compile(r"^L(?P<num>\d+)$")
 
 
 # ---------------------------------------------------------------------------
@@ -130,6 +135,54 @@ def check_link_consistency(graph: dict, config: MdrConfig) -> list[LintError]:
 
 
 # ---------------------------------------------------------------------------
+# Rule: stale #L<n> code downlinks (line drifted since `mdr update` resolved it)
+#
+# `check_broken_links` above only confirms that the *file* a code downlink
+# points at still exists — it says nothing about whether the *line* is still
+# right. `mdr update` freezes a #symbol anchor into #L<n> the moment it
+# resolves it, and never re-checks that snapshot on later runs unless the
+# annotation moved to a line it can uniquely re-locate (see cli.py's
+# `_update_links_in_file`). Without this rule, a line number that drifted out
+# from under an edit — or that could not be auto-healed because the same
+# requirement is annotated on more than one line in that file — passes both
+# `mdr update` and `mdr lint` silently forever.
+# ---------------------------------------------------------------------------
+
+def check_stale_line_refs(graph: dict, config: MdrConfig) -> list[LintError]:
+    annotated: set[tuple[str, int, str]] = {
+        (a["file"], a["line"], a["req_id"]) for a in graph.get("annotation_refs", [])
+    }
+    errors: list[LintError] = []
+    for req in graph["requirements"]:
+        req_id = req["id"]
+        for target in req.get("downlinks") or []:
+            m = _CODE_REF_RE.match(target)
+            if not m:
+                continue
+            lm = _LINENO_RE.match(m.group("anchor"))
+            if not lm:
+                continue  # #symbol form — not yet resolved, nothing to drift
+            file_part = m.group("file")
+            if not (config.root / file_part).exists():
+                continue  # already reported by check_broken_links
+            lineno = int(lm.group("num"))
+            if (file_part, lineno, req_id) not in annotated:
+                errors.append(LintError(
+                    rule="stale-downlink",
+                    severity="error",
+                    message=(
+                        f"'{req_id}' downlinks to '{target}', but no "
+                        f"'{config.annotation_marker}: {req_id}' annotation was found "
+                        f"at {file_part}:{lineno} — the line has likely drifted; run `mdr update`"
+                    ),
+                    req_id=req_id,
+                    file=req["file"],
+                    line=req["line"],
+                ))
+    return errors
+
+
+# ---------------------------------------------------------------------------
 # Rule: circular uplinks
 # ---------------------------------------------------------------------------
 
@@ -173,6 +226,7 @@ def check_circular_links(graph: dict, config: MdrConfig) -> list[LintError]:
 RULES = [
     check_duplicate_ids,
     check_broken_links,
+    check_stale_line_refs,
     check_link_consistency,
     check_circular_links,
 ]

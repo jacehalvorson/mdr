@@ -110,6 +110,76 @@ downlinks:
     assert "#L" not in text.split("<!-- mdr:links")[1].split("-->")[0]
 
 
+def test_update_heals_drifted_lineno_when_annotation_moves(project):
+    # src/thing.py#L1 was correct when it was first resolved, but a line
+    # was since inserted above the annotation, shifting it to line 2. Once
+    # resolved to #L<n> form, nothing else re-verifies it — `update` must
+    # notice the mismatch and re-resolve it to the new line, since the
+    # requirement is unambiguously annotated exactly once in this file.
+    project.write_default_config()
+    project.write({
+        "requirements/a.md": """\
+## Req
+
+```yaml
+id: HLR-001
+```
+
+Body.
+
+<!-- mdr:links
+downlinks:
+  - src/thing.py#L1
+-->
+""",
+        "src/thing.py": "# a line was inserted above\ndef do_the_thing():  # @mdr: HLR-001\n    pass\n",
+    })
+
+    output = invoke(project.root, "update")
+    assert "drifted" in output
+
+    text = (project.root / "requirements/a.md").read_text(encoding="utf-8")
+    block = find_links_block(text)
+    assert block.downlinks == ["src/thing.py#L2"]
+
+    # Re-running now that the line matches must be a no-op.
+    second_output = invoke(project.root, "update")
+    assert "up to date" in second_output
+
+
+def test_update_leaves_ambiguous_drifted_lineno_unresolved(project):
+    # HLR-001 is annotated on two lines in this file, so once src/thing.py#L1
+    # stops matching, `update` cannot safely guess which one is now correct
+    # and must leave the link as-is rather than silently picking one —
+    # lint's check_stale_line_refs is what surfaces this case to the user.
+    project.write_default_config()
+    project.write({
+        "requirements/a.md": """\
+## Req
+
+```yaml
+id: HLR-001
+```
+
+Body.
+
+<!-- mdr:links
+downlinks:
+  - src/thing.py#L1
+-->
+""",
+        "src/thing.py": (
+            "def first():  # @mdr: HLR-001\n    pass\n\n"
+            "def second():  # @mdr: HLR-001\n    pass\n"
+        ),
+    })
+
+    invoke(project.root, "update")
+    text = (project.root / "requirements/a.md").read_text(encoding="utf-8")
+    block = find_links_block(text)
+    assert block.downlinks == ["src/thing.py#L1"]
+
+
 def test_update_does_not_touch_unrelated_prose(project):
     project.write_default_config()
     original = """\

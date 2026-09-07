@@ -261,16 +261,39 @@ def _assemble_graph(req_dicts: list[dict], config: MdrConfig) -> dict:
 # Source-code annotation scanning
 # ---------------------------------------------------------------------------
 
+def annotation_regex(config: MdrConfig) -> re.Pattern:
+    """Compiled regex matching one or more comma-separated IDs after the
+    configured annotation marker, e.g. ``# @mdr: HLR-001, HLR-002``."""
+    marker = re.escape(config.annotation_marker)
+    id_pat = config.id_pattern
+    return re.compile(rf"{marker}:\s*(?P<ids>{id_pat}(?:\s*,\s*{id_pat})*)")
+
+
+def annotation_ids(line: str, config: MdrConfig, regex: re.Pattern | None = None) -> list[str]:
+    """
+    Return every requirement ID annotated on *line*, or [] if none.
+
+    This is the single source of truth for recognizing an `@mdr: ID` marker —
+    used here and by `mdr/cli.py`'s `mdr update` (to locate/re-locate the
+    line an anchor should resolve to). A naive `f"{marker}: {req_id}" in line`
+    substring check (the previous approach in cli.py) false-positives when
+    one ID is a prefix of another (e.g. req_id "HLR-1" matches a line
+    annotated "HLR-10", since "@mdr: HLR-1" is a substring of "@mdr: HLR-10")
+    — matching through this regex's parsed `ids` list avoids that.
+    """
+    regex = regex or annotation_regex(config)
+    m = regex.search(line)
+    if not m:
+        return []
+    return [s.strip() for s in m.group("ids").split(",")]
+
+
 def _scan_code_annotations(config: MdrConfig) -> list[dict]:
     """
     Scan all non-.md files for lines containing  # @mdr: <ID>  (or whatever
     annotation_marker is configured).  Returns one record per annotation line.
     """
-    marker = re.escape(config.annotation_marker)
-    id_pat = config.id_pattern
-    annotation_re = re.compile(
-        rf"{marker}:\s*(?P<ids>{id_pat}(?:\s*,\s*{id_pat})*)"
-    )
+    regex = annotation_regex(config)
 
     results: list[dict] = []
     # Only scan inside configured req_dirs' siblings — scan entire repo root
@@ -289,13 +312,8 @@ def _scan_code_annotations(config: MdrConfig) -> list[dict]:
             continue
         repo_key = _repo_relative(path, config.root)
         for lineno, line in enumerate(text.splitlines(), start=1):
-            m = annotation_re.search(line)
-            if m:
-                ids = [s.strip() for s in m.group("ids").split(",")]
-                for req_id in ids:
-                    results.append(
-                        {"file": repo_key, "line": lineno, "req_id": req_id}
-                    )
+            for req_id in annotation_ids(line, config, regex):
+                results.append({"file": repo_key, "line": lineno, "req_id": req_id})
     return results
 
 
